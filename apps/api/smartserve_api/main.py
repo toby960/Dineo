@@ -12,6 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from shared_kernel.config import get_settings
@@ -136,6 +137,31 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
         return JSONResponse(
             error_body(code, str(exc.detail), [], get_correlation_id()),
             status_code=exc.status_code,
+        )
+
+    # Safety nets: modules translate expected conflicts themselves; anything that still
+    # reaches the database as a constraint or data error is a client problem, not a 500.
+    @app.exception_handler(IntegrityError)
+    async def integrity_error(_: Request, exc: IntegrityError) -> JSONResponse:
+        ctx = {"error": type(exc.orig).__name__}
+        log.warning("integrity error reached the API boundary", extra={"ctx": ctx})
+        return JSONResponse(
+            error_body("CONFLICT", "The request conflicts with existing data", [], get_correlation_id()),
+            status_code=409,
+        )
+
+    @app.exception_handler(DataError)
+    async def data_error(_: Request, exc: DataError) -> JSONResponse:
+        ctx = {"error": type(exc.orig).__name__}
+        log.warning("data error reached the API boundary", extra={"ctx": ctx})
+        return JSONResponse(
+            error_body(
+                "INVALID_DATA",
+                "The request contains a value the system cannot store",
+                [],
+                get_correlation_id(),
+            ),
+            status_code=422,
         )
 
     @app.exception_handler(Exception)

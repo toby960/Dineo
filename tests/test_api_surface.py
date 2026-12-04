@@ -45,3 +45,21 @@ def test_customer_and_staff_realtime_streams(client: TestClient, tenant: TenantF
     assert status == 200 and line == "event: hello"
     status, line = _first_line(client, tenant.url("/realtime"), tenant.admin.headers)
     assert status == 200 and line == "event: hello"
+
+
+def test_database_errors_reaching_the_boundary_are_not_500(app, client: TestClient) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy.exc import DataError, IntegrityError
+
+    def boom_integrity() -> None:
+        raise IntegrityError("insert", {}, Exception("duplicate key"))
+
+    def boom_data() -> None:
+        raise DataError("insert", {}, Exception("invalid byte sequence"))
+
+    app.router.add_api_route("/api/v1/__test/integrity", boom_integrity, methods=["GET"])
+    app.router.add_api_route("/api/v1/__test/data", boom_data, methods=["GET"])
+    r = client.get("/api/v1/__test/integrity")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "CONFLICT"
+    assert "duplicate key" not in r.text
+    r = client.get("/api/v1/__test/data")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "INVALID_DATA"
