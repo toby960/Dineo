@@ -16,6 +16,7 @@ from shared_kernel.db import session_factory
 from shared_kernel.dispatcher import Dispatcher
 from shared_kernel.jobs import JobRunner
 from shared_kernel.logging import configure_logging, get_logger
+from shared_kernel.realtime import realtime_sinks
 from smartserve_api.modules import build_registry
 
 log = get_logger("smartserve.worker")
@@ -27,7 +28,7 @@ os.environ.setdefault("SMARTSERVE_DB_POOL_SIZE", "3")
 os.environ.setdefault("SMARTSERVE_DB_MAX_OVERFLOW", "2")
 os.environ.setdefault("SMARTSERVE_DB_APPLICATION_NAME", "smartserve-worker")
 
-IDLE_SLEEP_S = 0.5
+IDLE_SLEEP_S = 0.25
 MAX_ERROR_SLEEP_S = 10.0
 
 
@@ -35,7 +36,14 @@ def main() -> None:
     settings = get_settings()
     configure_logging(json_logs=settings.log_json)
     registry = build_registry()
-    dispatcher = Dispatcher(registry, session_factory, max_attempts=settings.outbox_max_attempts)
+    if settings.effective_realtime_fanout != "postgres":
+        log.warning("worker dispatching with local realtime fan-out: live screens get no hints")
+    dispatcher = Dispatcher(
+        registry,
+        session_factory,
+        max_attempts=settings.outbox_max_attempts,
+        sinks=realtime_sinks(settings.effective_realtime_fanout),
+    )
     jobs = JobRunner(registry, session_factory)
     running = True
 

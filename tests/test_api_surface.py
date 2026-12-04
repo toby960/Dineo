@@ -134,3 +134,71 @@ def test_default_admission_limit_leaves_pool_headroom() -> None:
     from shared_kernel.db import default_max_inflight, pool_capacity
 
     assert 4 <= default_max_inflight() < pool_capacity()
+
+
+def test_realtime_hints_cross_processes_via_postgres_notify(database_url: str) -> None:
+    """LT-3: a hint published by one process (here: the sink) reaches SSE subscribers held by
+    another process's broker through LISTEN/NOTIFY, filtered by tenant/location/session."""
+    import asyncio
+    import uuid
+
+    from shared_kernel.clock import utcnow
+    from shared_kernel.events import Actor, EventEnvelope
+    from shared_kernel.realtime import (
+        PostgresFanout,
+        RealtimeBroker,
+        Subscriber,
+        _pg_notify,
+        listener_conninfo,
+    )
+
+    tenant, location, other = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    receiving = RealtimeBroker()  # stands in for another API process's broker
+    publisher = PostgresFanout(_pg_notify, RealtimeBroker())
+    listener = PostgresFanout(_pg_notify, receiving)
+
+    def envelope(loc: uuid.UUID) -> EventEnvelope:
+        return EventEnvelope(
+            event_id=uuid.uuid4(),
+            event_type="order.status_changed.v1",
+            occurred_at=utcnow(),
+            tenant_id=tenant,
+            location_id=loc,
+            aggregate_id=uuid.uuid4(),
+            aggregate_version=1,
+            correlation_id=uuid.uuid4(),
+            actor=Actor.system("test"),
+            payload={"order_id": "o1", "status": "READY", "customer_name": "never forwarded"},
+        )
+
+    async def run() -> dict[str, object]:
+        sub = Subscriber(tenant, location, None, asyncio.get_running_loop())
+        receiving.subscribe(sub)
+        stop = threading.Event()
+        t = threading.Thread(
+            target=listener.listen_forever, args=(listener_conninfo(database_url), stop), daemon=True
+        )
+        t.start()
+        try:
+            await asyncio.sleep(0.5)  # LISTEN established
+            await asyncio.to_thread(publisher, envelope(other))  # other location: filtered out
+            await asyncio.to_thread(publisher, envelope(location))
+            return await asyncio.wait_for(sub.queue.get(), timeout=5)
+        finally:
+            stop.set()
+            t.join(timeout=5)
+
+    hint = asyncio.run(run())
+    assert hint["status"] == "READY" and hint["order_id"] == "o1"
+    assert "customer_name" not in hint
+
+
+def test_worker_dispatch_defaults_to_cross_process_fanout(monkeypatch: pytest.MonkeyPatch) -> None:
+    from shared_kernel.config import Settings
+
+    monkeypatch.setenv("SMARTSERVE_EVENT_DISPATCH", "worker")
+    assert Settings().effective_realtime_fanout == "postgres"
+    monkeypatch.setenv("SMARTSERVE_EVENT_DISPATCH", "inline")
+    assert Settings().effective_realtime_fanout == "local"
+    monkeypatch.setenv("SMARTSERVE_REALTIME_FANOUT", "postgres")
+    assert Settings().effective_realtime_fanout == "postgres"

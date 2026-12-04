@@ -23,7 +23,7 @@ from shared_kernel.dispatcher import Dispatcher
 from shared_kernel.errors import AppError, error_body
 from shared_kernel.jobs import JobRunner
 from shared_kernel.logging import configure_logging, get_logger
-from shared_kernel.realtime import broker
+from shared_kernel.realtime import realtime_sinks, start_listener
 from smartserve_api.modules import build_registry
 from smartserve_api.onboarding import router as onboarding_router
 from smartserve_api.realtime import customer_router
@@ -43,14 +43,18 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
     settings = get_settings()
     configure_logging(json_logs=settings.log_json)
     registry = build_registry(modules)
+    fanout = settings.effective_realtime_fanout
     dispatcher = Dispatcher(
-        registry, session_factory, max_attempts=settings.outbox_max_attempts, sinks=[broker]
+        registry,
+        session_factory,
+        max_attempts=settings.outbox_max_attempts,
+        sinks=realtime_sinks(fanout),
     )
     jobs = JobRunner(registry, session_factory)
     stop = threading.Event()
 
     def _poll() -> None:
-        while not stop.wait(1.0):
+        while not stop.wait(settings.dispatch_poll_interval_s):
             try:
                 dispatcher.dispatch_pending()
                 jobs.run_due()
@@ -59,13 +63,16 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        thread = None
+        threads: list[threading.Thread] = []
         if settings.background_dispatch:
             thread = threading.Thread(target=_poll, name="outbox-dispatcher", daemon=True)
             thread.start()
+            threads.append(thread)
+        if fanout == "postgres":  # receive hints dispatched by any process
+            threads.append(start_listener(settings.database_url, stop))
         yield
         stop.set()
-        if thread:
+        for thread in threads:
             thread.join(timeout=5)
 
     # Interactive docs and the schema are development aids; production does not publish them.

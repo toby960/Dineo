@@ -32,7 +32,18 @@ class Settings(BaseSettings):
     # Admission control (load test LT-1): requests beyond this many in flight wait for a slot instead
     # of all grabbing DB connections and starving each other. None = derived from the DB pool size.
     max_inflight_requests: int | None = None
+    # Realtime hints: "local" = this process only; "postgres" = LISTEN/NOTIFY across processes
+    # (required with several uvicorn workers). None = postgres when event_dispatch == "worker".
+    realtime_fanout: Literal["local", "postgres"] | None = None
+    dispatch_poll_interval_s: float = 0.25  # background outbox poll (KDS freshness, LT-2)
     admission_timeout_s: float = 10.0  # waited this long for a slot -> 503 Retry-After
+
+    @property
+    def effective_realtime_fanout(self) -> str:
+        """`postgres` whenever another process may dispatch events (separate worker)."""
+        if self.realtime_fanout:
+            return self.realtime_fanout
+        return "postgres" if self.event_dispatch == "worker" else "local"
 
     @property
     def is_production(self) -> bool:
