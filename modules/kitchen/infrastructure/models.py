@@ -65,14 +65,16 @@ class TicketModel(TenantScopedMixin, TimestampMixin, Base):
             "location_id",
             "priority",
             "queued_at",
-            postgresql_where=text("status IN ('QUEUED', 'IN_PROGRESS', 'READY')"),
+            postgresql_where=text(
+                "(status)::text = ANY (ARRAY['QUEUED'::text, 'IN_PROGRESS'::text, 'READY'::text])"
+            ),
         ),
         Index(
             "ix_kitchen_tickets_recent",
             "tenant_id",
             "location_id",
             "updated_at",
-            postgresql_where=text("status IN ('BUMPED', 'VOID')"),
+            postgresql_where=text("(status)::text = ANY (ARRAY['BUMPED'::text, 'VOID'::text])"),
         ),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)

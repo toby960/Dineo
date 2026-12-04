@@ -19,7 +19,9 @@ def upgrade() -> None:
         "ix_tasks_tasks_open",
         "tasks_tasks",
         ["tenant_id", "location_id", "created_at"],
-        postgresql_where=sa.text("status IN ('OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS')"),
+        postgresql_where=sa.text(
+            "(status)::text = ANY (ARRAY['OPEN'::text, 'ACKNOWLEDGED'::text, 'IN_PROGRESS'::text])"
+        ),
     )
 
 

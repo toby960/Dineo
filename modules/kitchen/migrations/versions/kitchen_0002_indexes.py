@@ -19,13 +19,15 @@ def upgrade() -> None:
         "ix_kitchen_tickets_active",
         "kitchen_tickets",
         ["tenant_id", "location_id", "priority", "queued_at"],
-        postgresql_where=sa.text("status IN ('QUEUED', 'IN_PROGRESS', 'READY')"),
+        postgresql_where=sa.text(
+            "(status)::text = ANY (ARRAY['QUEUED'::text, 'IN_PROGRESS'::text, 'READY'::text])"
+        ),
     )
     op.create_index(
         "ix_kitchen_tickets_recent",
         "kitchen_tickets",
         ["tenant_id", "location_id", "updated_at"],
-        postgresql_where=sa.text("status IN ('BUMPED', 'VOID')"),
+        postgresql_where=sa.text("(status)::text = ANY (ARRAY['BUMPED'::text, 'VOID'::text])"),
     )
 
 

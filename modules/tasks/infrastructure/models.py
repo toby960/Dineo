@@ -22,7 +22,9 @@ class TaskModel(TenantScopedMixin, TimestampMixin, Base):
             "tenant_id",
             "location_id",
             "created_at",
-            postgresql_where=text("status IN ('OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS')"),
+            postgresql_where=text(
+                "(status)::text = ANY (ARRAY['OPEN'::text, 'ACKNOWLEDGED'::text, 'IN_PROGRESS'::text])"
+            ),
         ),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
