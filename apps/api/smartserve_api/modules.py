@@ -16,6 +16,8 @@ ALL_MODULES: list[str] = [
     "tables",
     "kitchen",
     "tasks",
+    "ordering",
+    "billing",
     "payments",
     "notifications",
     "analytics",
