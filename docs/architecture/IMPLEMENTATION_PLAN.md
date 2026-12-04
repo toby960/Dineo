@@ -84,3 +84,17 @@ forecasting/anomaly/audit. Module folders are reserved but not created.
 - No cross-module foreign keys. Reference other modules' aggregates by UUID.
 - Tables are prefixed with the module name (`menu_items`, `ordering_orders`).
 - Run `make test-module M=<name>` and `make lint` before reporting.
+
+## Status (2026-12-04)
+
+| Phase | State |
+|---|---|
+| 0 Reconnaissance | done |
+| 1 Foundation (shared kernel, contracts, identity, restaurants, API shell, test infra) | done |
+| 2 Wave 1: menu, tables, kitchen, tasks, payments, notifications, analytics | done, verified by lead |
+| 2 Wave 2: ordering, billing | done, verified by lead |
+| 3 Integration: all modules enabled; backend E2E journey (§12.5 steps 1–13) and resilience / tenant-isolation tests (§12.6) | done — `tests/e2e` |
+| 4 Frontend (`apps/web`) + Playwright | in progress |
+| 5 Hardening (load-test harness, security review, backups) | not started |
+
+Backend suite: 386 tests green (ruff, ruff format, mypy strict-ish clean).
