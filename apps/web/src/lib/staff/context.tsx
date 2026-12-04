@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api, ApiError } from "@/lib/api/client";
+import { api, ApiError, STAFF_UNAUTHORIZED_EVENT } from "@/lib/api/client";
 import type { Location, Me } from "./types";
 
 interface StaffState {
@@ -11,6 +11,8 @@ interface StaffState {
   location: Location;
   setLocationId: (id: string) => void;
   can: (permission: string) => boolean;
+  /** Permission granted tenant-wide (needed for tenant-level resources such as users). */
+  canTenant: (permission: string) => boolean;
   logout: () => Promise<void>;
   /** location-scoped API path: loc('/orders') => /api/v1/locations/{id}/orders */
   loc: (path: string) => string;
@@ -52,6 +54,19 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     };
   }, [router]);
 
+  // Session expired or revoked while the page is open: go to sign-in, then come back here.
+  useEffect(() => {
+    let redirecting = false;
+    const onUnauthorized = () => {
+      if (redirecting) return;
+      redirecting = true;
+      const here = `${window.location.pathname}${window.location.search}`;
+      router.replace(`/login?next=${encodeURIComponent(here)}&expired=1`);
+    };
+    window.addEventListener(STAFF_UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(STAFF_UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [router]);
+
   const setLocationId = useCallback((id: string) => {
     localStorage.setItem(LOCATION_KEY, id);
     setLocationIdState(id);
@@ -60,13 +75,15 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<StaffState | null>(() => {
     const location = locations.find((l) => l.id === locationId);
     if (!me || !location) return null;
-    const perms = new Set([...(me.permissions_by_location["*"] ?? []), ...(me.permissions_by_location[location.id] ?? [])]);
+    const tenantPerms = new Set(me.permissions_by_location["*"] ?? []);
+    const perms = new Set([...tenantPerms, ...(me.permissions_by_location[location.id] ?? [])]);
     return {
       me,
       locations,
       location,
       setLocationId,
       can: (p) => perms.has(p),
+      canTenant: (p) => tenantPerms.has(p),
       loc: (path) => `/api/v1/locations/${location.id}${path}`,
       logout: async () => {
         await api("/api/v1/auth/logout", { method: "POST" }).catch(() => undefined);

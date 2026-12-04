@@ -61,8 +61,27 @@ export function useLiveQuery<T>(
     };
   }, [enabled, fallbackMs, refresh]);
 
+  // Network drop/return (phones switching networks): mark disconnected straight away, and on
+  // return reopen the stream (its "hello" triggers a resync) and refresh immediately.
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const onOffline = () => setConnected(false);
+    const onOnline = () => {
+      setGeneration((g) => g + 1);
+      void refresh();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [enabled, refresh]);
+
   useEffect(() => {
     if (!enabled || !sseUrl || typeof EventSource === "undefined") return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return; // "online" reopens it
     const es = new EventSource(sseUrl, { withCredentials: true });
     es.addEventListener("hello", () => {
       setConnected(true);
@@ -77,8 +96,11 @@ export function useLiveQuery<T>(
       }
     });
     es.onerror = () => setConnected(false); // EventSource reconnects automatically
-    return () => es.close();
-  }, [enabled, sseUrl, schedule]);
+    return () => {
+      es.close();
+      setConnected(false);
+    };
+  }, [enabled, sseUrl, schedule, generation]);
 
   return { data, error, loading, connected, refresh, setData };
 }

@@ -75,12 +75,16 @@ function ReportsView({ tz }: { tz?: string }) {
         </Button>
       </form>
 
+      {data && error ? (
+        <div className="mb-4">
+          <Alert>Could not refresh: the figures below are for the previous range and may be out of date.</Alert>
+        </div>
+      ) : null}
       {!data ? (
         <LoadState loading={loading} error={error} />
       ) : (
         <ReportBody r={data} />
       )}
-      {data && error ? <Alert>Could not refresh: the figures shown may be out of date.</Alert> : null}
       <Definitions />
     </div>
   );

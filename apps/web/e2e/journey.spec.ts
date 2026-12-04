@@ -17,7 +17,8 @@ async function staffLogin(page: Page) {
   await page.getByLabel("Email").fill(MANAGER.email);
   await page.getByLabel("Password").fill(MANAGER.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Floor" })).toBeVisible();
+  // Managers land on the admin area (role-based landing).
+  await expect(page.getByRole("heading", { level: 1, name: "Menu" })).toBeVisible();
 }
 
 interface Table {

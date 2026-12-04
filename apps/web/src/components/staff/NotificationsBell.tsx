@@ -21,22 +21,63 @@ function Bell() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const live = useLiveQuery((signal) => api<NotificationPage>(loc("/notifications?limit=20"), { signal }), {
-    sseUrl: loc("/realtime"),
-    fallbackMs: 30_000,
-  });
+  const live = useLiveQuery(
+    async (signal) => {
+      // The list is ordered unread-first; the badge uses the true unread total, not just the loaded page.
+      const [page, unreadPage] = await Promise.all([
+        api<NotificationPage>(loc("/notifications?limit=20"), { signal }),
+        api<NotificationPage>(loc("/notifications?unread_only=true&limit=1"), { signal }),
+      ]);
+      return { ...page, unreadTotal: unreadPage.total };
+    },
+    { sseUrl: loc("/realtime"), fallbackMs: 30_000 },
+  );
   const items = live.data?.items ?? [];
-  const unread = items.filter((n) => !n.read).length;
+  const unread = live.data?.unreadTotal ?? items.filter((n) => !n.read).length;
+  // The visible badge text must be part of the accessible name (WCAG 2.5.3).
+  const badge = unread > 9 ? "9+" : String(unread);
+
+  async function markOne(ids: string[]) {
+    const results = await Promise.allSettled(
+      ids.map((id) => api<StaffNotificationOut>(loc(`/notifications/${id}/read`), { method: "POST" }).then(() => id)),
+    );
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw (failed as PromiseRejectedResult).reason;
+  }
+
+  /** Marks every unread notification, page by page (there is no bulk endpoint). */
+  async function markAll() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      for (let round = 0; round < 20; round++) {
+        const page = await api<NotificationPage>(loc("/notifications?unread_only=true&limit=50"));
+        const ids = page.items.filter((n) => !n.read).map((n) => n.id);
+        if (ids.length === 0) break;
+        await markOne(ids);
+      }
+    } catch (e) {
+      setError(staffError(e));
+    } finally {
+      setBusy(false);
+      void live.refresh();
+    }
+  }
 
   async function markRead(ids: string[]) {
     if (busy || ids.length === 0) return;
     setBusy(true);
     setError(null);
     try {
-      for (const id of ids) {
-        await api<StaffNotificationOut>(loc(`/notifications/${id}/read`), { method: "POST" });
-        live.setData((d) => (d ? { ...d, items: d.items.map((n) => (n.id === id ? { ...n, read: true } : n)) } : d));
-      }
+      // No bulk endpoint yet: mark in parallel (at most 20 loaded) rather than one by one.
+      const results = await Promise.allSettled(
+        ids.map((id) => api<StaffNotificationOut>(loc(`/notifications/${id}/read`), { method: "POST" }).then(() => id)),
+      );
+      const done = new Set(results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])));
+      live.setData((d) => (d ? { ...d, items: d.items.map((n) => (done.has(n.id) ? { ...n, read: true } : n)) } : d));
+      const failed = results.find((r) => r.status === "rejected");
+      if (failed) throw (failed as PromiseRejectedResult).reason;
     } catch (e) {
       setError(staffError(e));
     } finally {
@@ -50,7 +91,7 @@ function Bell() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label={`Notifications, ${unread} unread`}
+        aria-label={`Notifications, ${badge} unread`}
         className="relative rounded-md px-2 py-1.5 text-ink-700 hover:bg-ink-100"
       >
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -58,7 +99,7 @@ function Bell() {
         </svg>
         {unread > 0 && (
           <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-semibold leading-5 text-white">
-            {unread > 9 ? "9+" : unread}
+            {badge}
           </span>
         )}
       </button>
@@ -70,7 +111,7 @@ function Bell() {
         onClose={() => setOpen(false)}
         title="Notifications"
         footer={
-          <Button variant="secondary" size="sm" disabled={unread === 0} loading={busy} onClick={() => void markRead(items.filter((n) => !n.read).map((n) => n.id))}>
+          <Button variant="secondary" size="sm" disabled={unread === 0} loading={busy} onClick={() => void markAll()}>
             Mark all read
           </Button>
         }

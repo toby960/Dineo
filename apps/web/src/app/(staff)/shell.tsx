@@ -6,47 +6,35 @@ import { usePathname } from "next/navigation";
 import { Select } from "@/components/ui";
 import { NotificationsBell } from "@/components/staff/NotificationsBell";
 import { useStaff } from "@/lib/staff/context";
-
-interface NavItem {
-  href: string;
-  label: string;
-  permission: string;
-}
-
-const NAV: NavItem[] = [
-  { href: "/staff", label: "Floor", permission: "tables.operate" },
-  { href: "/staff/orders", label: "Orders", permission: "orders.read" },
-  { href: "/staff/tasks", label: "Tasks", permission: "tasks.operate" },
-  { href: "/kitchen", label: "Kitchen", permission: "kitchen.operate" },
-  { href: "/admin/menu", label: "Menu", permission: "menu.manage" },
-  { href: "/admin/tables", label: "Tables & QR", permission: "tables.manage" },
-  { href: "/admin/payments", label: "Payments", permission: "payments.read" },
-  { href: "/admin/reports", label: "Reports", permission: "reports.read" },
-  { href: "/admin/users", label: "Users", permission: "users.manage" },
-  { href: "/admin/settings", label: "Settings", permission: "settings.manage" },
-];
+import { homeFor } from "@/lib/staff/home";
+import { canSee, isActive, NAV } from "@/lib/staff/nav";
 
 export function StaffShell({ children }: { children: React.ReactNode }) {
-  const { me, locations, location, setLocationId, can, logout } = useStaff();
+  const { me, locations, location, setLocationId, can, canTenant, logout } = useStaff();
   const pathname = usePathname();
-  const items = NAV.filter((n) => can(n.permission));
+  const homePath = homeFor(me);
+  const items = NAV.filter((n) => canSee(n, can, canTenant));
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-20 border-b border-ink-300/70 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-3 px-4 py-2">
-          <Link href="/staff" className="font-semibold text-brand-700">
+          <Link href={homePath} className="mr-auto font-semibold text-brand-700 sm:mr-0">
             SmartServe
           </Link>
-          <nav aria-label="Main" className="flex flex-1 flex-wrap gap-1">
+          {/* Mobile: nav is its own horizontally scrolling row; sm+: inline and wrapping. */}
+          <nav
+            aria-label="Main"
+            className="order-last -mx-4 flex w-[calc(100%+2rem)] gap-1 overflow-x-auto px-4 pb-1 sm:order-none sm:mx-0 sm:w-auto sm:flex-1 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
+          >
             {items.map((n) => {
-              const active = n.href === "/staff" ? pathname === "/staff" : pathname.startsWith(n.href);
+              const active = isActive(n.href, pathname);
               return (
                 <Link
                   key={n.href}
                   href={n.href}
                   aria-current={active ? "page" : undefined}
                   className={clsx(
-                    "rounded-md px-2.5 py-1.5 text-sm",
+                    "shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm",
                     active ? "bg-brand-50 font-medium text-brand-700" : "text-ink-700 hover:bg-ink-100",
                   )}
                 >

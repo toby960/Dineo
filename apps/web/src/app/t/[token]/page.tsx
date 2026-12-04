@@ -96,7 +96,6 @@ export default function MenuPage() {
                   type="button"
                   onClick={() => setOpen(i)}
                   disabled={!i.is_available}
-                  aria-label={`${i.name}, ${formatMoney(i.price_minor, menu.currency)}${i.is_available ? "" : ", unavailable"}`}
                   className={clsx(
                     "flex w-full flex-col gap-1 rounded-xl border bg-white p-3 text-left shadow-sm",
                     i.is_available ? "border-ink-300/70 hover:border-brand-500" : "cursor-not-allowed border-ink-300/50 opacity-60",

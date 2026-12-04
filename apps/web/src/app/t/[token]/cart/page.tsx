@@ -106,7 +106,7 @@ export default function CartPage() {
                     +
                   </button>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => updateCart((c) => removeLine(c, l.key))}>
+                <Button variant="ghost" size="sm" aria-label={`Remove ${l.name}`} onClick={() => updateCart((c) => removeLine(c, l.key))}>
                   Remove
                 </Button>
               </div>

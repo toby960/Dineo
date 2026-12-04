@@ -209,7 +209,8 @@ export default function MenuAdminPage() {
                             variant={item.is_available ? "secondary" : "primary"}
                             loading={action.busy === `avail-${item.id}`}
                             onClick={() => void toggleItem(item)}
-                            aria-label={`${item.is_available ? "Mark unavailable (86)" : "Mark available"}: ${item.name}`}
+                            title={item.is_available ? "Mark unavailable now (86)" : "Mark available again"}
+                            aria-label={`${item.is_available ? "86 item" : "Un-86"}: ${item.name}`}
                           >
                             {item.is_available ? "86 item" : "Un-86"}
                           </Button>

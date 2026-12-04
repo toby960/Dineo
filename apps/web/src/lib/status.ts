@@ -96,3 +96,11 @@ export const ASSISTANCE_REASON_LABEL: Record<string, string> = {
   order_issue: "Problem with order",
   other: "Something else",
 };
+
+/** Who started a payment, without exposing internal user IDs. */
+export function initiatorLabel(type: string, id: string, myUserId: string): string {
+  if (type === "customer") return "Guest (table QR)";
+  if (type === "staff") return id === myUserId ? "You" : "Staff member";
+  if (type === "system") return "System";
+  return humanize(type);
+}

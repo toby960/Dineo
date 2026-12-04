@@ -63,7 +63,8 @@ export function Spinner({ className }: { className?: string }) {
 }
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={clsx("rounded-xl border border-ink-300/70 bg-white shadow-sm", className)}>{children}</div>;
+  // overflow-wrap:anywhere — long unbroken guest text (names, notes) wraps instead of widening the page.
+  return <div className={clsx("rounded-xl border border-ink-300/70 bg-white shadow-sm [overflow-wrap:anywhere]", className)}>{children}</div>;
 }
 
 type Tone = "neutral" | "info" | "success" | "warning" | "danger" | "brand";
@@ -194,12 +195,18 @@ export function Modal({
   const titleId = useId();
   useEffect(() => {
     const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) {
+    if (!open || !d) return;
+    // Remember the trigger so keyboard/screen-reader focus returns to it on close: the
+    // dialog is unmounted rather than close()d, which would otherwise drop focus to <body>.
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!d.open) {
       if (typeof d.showModal === "function") d.showModal();
       else d.setAttribute("open", "");
     }
-    if (!open && d.open) d.close();
+    return () => {
+      if (d.open && typeof d.close === "function") d.close();
+      if (trigger?.isConnected) trigger.focus();
+    };
   }, [open]);
   if (!open) return null;
   return (
@@ -355,7 +362,9 @@ export function StatusBadge({ meta, className }: { meta: { label: string; tone: 
 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={clsx("overflow-x-auto rounded-xl border border-ink-300/70 bg-white", className)}>
+    // Focusable so keyboard users can scroll wide tables on small screens (WCAG 2.1.1);
+    // `relative` keeps sr-only cells from widening the page.
+    <div tabIndex={0} className={clsx("relative overflow-x-auto rounded-xl border border-ink-300/70 bg-white", className)}>
       <table className="w-full text-left text-sm [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:font-medium [&_th]:text-ink-500 [&_thead]:border-b [&_thead]:border-ink-100 [&_tbody_tr]:border-t [&_tbody_tr]:border-ink-100">
         {children}
       </table>

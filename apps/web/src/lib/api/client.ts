@@ -73,6 +73,9 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError(0, "NETWORK_ERROR", "Network unavailable. Please check your connection.");
   }
+  if (res.status === 401 && (opts.auth ?? "staff") === "staff" && !path.startsWith("/api/v1/auth/login")) {
+    notifyStaffUnauthorized();
+  }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   const data = text ? safeJson(text) : null;
@@ -87,6 +90,13 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
     );
   }
   return data as T;
+}
+
+/** Fired when a staff request is rejected as unauthenticated (expired/revoked session). */
+export const STAFF_UNAUTHORIZED_EVENT = "ss:staff-unauthorized";
+
+function notifyStaffUnauthorized() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(STAFF_UNAUTHORIZED_EVENT));
 }
 
 function safeJson(text: string): unknown {

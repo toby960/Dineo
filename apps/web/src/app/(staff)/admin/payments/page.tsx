@@ -8,7 +8,7 @@ import type { BillOut } from "@/lib/api/types";
 import { balanceDue } from "@/lib/billing";
 import { formatMoney, parseMoney } from "@/lib/money";
 import { useStaff } from "@/lib/staff/context";
-import { humanize, paymentStatus } from "@/lib/status";
+import { humanize, initiatorLabel, paymentStatus } from "@/lib/status";
 import { useAction } from "@/lib/useAction";
 import { formatDateTime, LoadState, minorToInput, Section, todayIn, useLoad } from "../_shared";
 
@@ -69,7 +69,8 @@ export default function PaymentsPage() {
           Refresh
         </Button>
       </div>
-      {!list.data ? (
+      {/* An error must not leave the previous filter's rows on screen as if they matched. */}
+      {!list.data || list.error ? (
         <LoadState loading={list.loading} error={list.error} />
       ) : (
         <>
@@ -155,8 +156,16 @@ export default function PaymentsPage() {
 }
 
 function PaymentDetail({ id, tz, onClose, onChanged }: { id: string; tz?: string; onClose: () => void; onChanged: () => void }) {
-  const { loc, can } = useStaff();
-  const { data, error, loading, reload } = useLoad<PaymentDetailOut>((signal) => api<PaymentDetailOut>(loc(`/payments/${id}`), { signal }), [id]);
+  const { loc, can, me } = useStaff();
+  const { data, error, loading, reload } = useLoad<PaymentDetailOut & { bill: BillOut | null }>(
+    async (signal) => {
+      const p = await api<PaymentDetailOut>(loc(`/payments/${id}`), { signal });
+      // Bill context (table label, total) is a friendly substitute for the raw bill ID.
+      const bill = await api<BillOut>(loc(`/bills/${p.bill_id}`), { signal }).catch(() => null);
+      return { ...p, bill };
+    },
+    [id],
+  );
   const [refunding, setRefunding] = useState(false);
   const p = data;
   const refundable = p ? p.amount_minor + p.tip_minor - p.refunded_minor : 0;
@@ -193,9 +202,11 @@ function PaymentDetail({ id, tz, onClose, onChanged }: { id: string; tz?: string
               <span className="break-all font-mono text-xs">{p.provider_reference ?? "—"}</span>
             </Item>
             <Item label="Bill">
-              <span className="break-all font-mono text-xs">{p.bill_id}</span>
+              {p.bill
+                ? `${p.bill.table_label ? `Table ${p.bill.table_label}` : "Bill"} · total ${formatMoney(p.bill.total_minor, p.bill.currency)}`
+                : "—"}
             </Item>
-            <Item label="Initiated by">{`${p.initiated_by_type}`}</Item>
+            <Item label="Initiated by">{initiatorLabel(p.initiated_by_type, p.initiated_by_id, me.user_id)}</Item>
             <Item label="Created">{formatDateTime(p.created_at, tz)}</Item>
             <Item label="Succeeded">{formatDateTime(p.succeeded_at, tz)}</Item>
             <Item label="Failed">{p.failed_at ? `${formatDateTime(p.failed_at, tz)} (${p.failure_reason ?? "unknown"})` : "—"}</Item>

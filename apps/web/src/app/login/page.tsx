@@ -4,6 +4,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Alert, Button, Card, Field, Input } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api/client";
+import { homeFor, safeNext } from "@/lib/staff/home";
+import type { Me } from "@/lib/staff/types";
 
 function LoginForm() {
   const router = useRouter();
@@ -18,9 +20,9 @@ function LoginForm() {
     setBusy(true);
     setError(null);
     try {
-      await api("/api/v1/auth/login", { method: "POST", body: { email, password } });
-      const next = params.get("next");
-      router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/staff");
+      const res = await api<{ user: Me }>("/api/v1/auth/login", { method: "POST", body: { email, password } });
+      // An explicit ?next= (e.g. after a session expired) wins; otherwise land by role.
+      router.replace(safeNext(params.get("next")) ?? homeFor(res.user));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -41,6 +43,7 @@ function LoginForm() {
             <Input id={id} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
           )}
         </Field>
+        {params.get("expired") && !error && <Alert tone="info">Your session has ended. Please sign in again.</Alert>}
         {error && <Alert>{error}</Alert>}
         <Button type="submit" loading={busy} disabled={!email || !password}>
           Sign in

@@ -24,7 +24,7 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
     { href: `${base}/bill`, label: "Bill" },
   ];
   return (
-    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-ink-50">
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-ink-50 [overflow-wrap:anywhere]">
       <header className="sticky top-0 z-20 border-b border-ink-300/70 bg-white/95 backdrop-blur">
         <div className="flex items-center gap-3 px-4 py-2.5">
           <div className="min-w-0 flex-1">
