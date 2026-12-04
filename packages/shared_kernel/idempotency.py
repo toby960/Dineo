@@ -86,7 +86,8 @@ def run_idempotent(
         return IdempotentResult(existing.response, existing.status_code, replayed=True)
     body = compute()
     record = session.get(IdempotencyRecord, inserted[0])
-    assert record is not None
+    if record is None:  # inserted in this transaction; absence means the session was tampered with
+        raise RuntimeError("idempotency record vanished inside its own transaction")
     record.response = body
     record.status_code = status_code
     return IdempotentResult(body, status_code, replayed=False)

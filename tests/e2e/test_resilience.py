@@ -31,7 +31,7 @@ def _post(c: TestClient, t: TenantFixture, path: str, body: Any = None) -> Any:
 
 def _setup_dining_table(c: TestClient, t: TenantFixture) -> dict[str, Any]:
     """Published menu, a table with an open session, one served order and a requested bill."""
-    cat = _post(c, t, "/menu/categories", {"name": "Food"})
+    cat = _post(c, t, "/menu/categories", {"name": f"Food {uuid.uuid4().hex[:6]}"})
     item = _post(c, t, "/menu/items", {"category_id": cat["id"], "name": "Soup", "price_minor": 700})
     _post(c, t, "/menu/publish")
     table = _post(c, t, "/tables", {"label": f"R{uuid.uuid4().hex[:4]}", "capacity": 2})
