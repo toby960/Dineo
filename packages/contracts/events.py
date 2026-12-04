@@ -49,6 +49,13 @@ class TablePaymentCompletedV1(_Payload):
     table_id: uuid.UUID
     table_session_id: uuid.UUID
     bill_id: uuid.UUID
+    table_label: str | None = None  # additive, optional
+
+
+class TableAssistanceClearedV1(_Payload):
+    table_id: uuid.UUID
+    table_session_id: uuid.UUID | None
+    cleared_by: str
 
 
 class TableVacatedV1(_Payload):
@@ -234,6 +241,26 @@ class TaskCompletedV1(_Payload):
     completed_by: str
 
 
+class TaskCancelledV1(_Payload):
+    task_id: uuid.UUID
+    kind: TaskKind
+    table_id: uuid.UUID | None
+    table_session_id: uuid.UUID | None
+    order_id: uuid.UUID | None
+    cancelled_by: str
+    reason: str
+
+
+# ---------------------------------------------------------------- kitchen hints
+class KitchenTicketUpdatedV1(_Payload):
+    """Realtime hint for KDS screens (bump/recall/start); no business consumers."""
+
+    ticket_id: uuid.UUID
+    order_id: uuid.UUID
+    station_id: uuid.UUID | None
+    status: str
+
+
 # ---------------------------------------------------------------- registry
 EVENT_SCHEMAS: dict[str, type[BaseModel]] = {
     "table.session_opened.v1": TableSessionOpenedV1,
@@ -243,6 +270,7 @@ EVENT_SCHEMAS: dict[str, type[BaseModel]] = {
     "table.payment_completed.v1": TablePaymentCompletedV1,
     "table.vacated.v1": TableVacatedV1,
     "table.available.v1": TableAvailableV1,
+    "table.assistance_cleared.v1": TableAssistanceClearedV1,
     "order.submitted.v1": OrderSubmittedV1,
     "order.accepted.v1": OrderAcceptedV1,
     "order.rejected.v1": OrderRejectedV1,
@@ -260,6 +288,8 @@ EVENT_SCHEMAS: dict[str, type[BaseModel]] = {
     "payment.refunded.v1": PaymentRefundedV1,
     "task.created.v1": TaskCreatedV1,
     "task.completed.v1": TaskCompletedV1,
+    "task.cancelled.v1": TaskCancelledV1,
+    "kitchen.ticket_updated.v1": KitchenTicketUpdatedV1,
 }
 
 # Producer ownership. Only the owning module may emit an event type.
@@ -268,6 +298,7 @@ EVENT_PRODUCERS: dict[str, str] = {
     **{k: "ordering" for k in EVENT_SCHEMAS if k.startswith("order.")},
     "order.item_preparation_started.v1": "kitchen",
     "order.item_ready.v1": "kitchen",
+    "kitchen.ticket_updated.v1": "kitchen",
     "bill.created.v1": "billing",
     "bill.settled.v1": "billing",
     **{k: "payments" for k in EVENT_SCHEMAS if k.startswith("payment.")},

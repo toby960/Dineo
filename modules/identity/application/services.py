@@ -379,3 +379,22 @@ def count_tenant_users(session: Session, tenant_id: uuid.UUID) -> int:
             select(func.count()).select_from(UserModel).where(UserModel.tenant_id == tenant_id)
         ).scalar_one()
     )
+
+
+@dataclass(frozen=True)
+class StaffMemberInfo:
+    user_id: uuid.UUID
+    display_name: str
+    status: str
+
+
+def get_staff_member(
+    session: Session, tenant_id: uuid.UUID, location_id: uuid.UUID, user_id: uuid.UUID
+) -> StaffMemberInfo | None:
+    user = session.get(UserModel, user_id)
+    if user is None or user.tenant_id != tenant_id or user.status != "active":
+        return None
+    ms = _memberships(session, user.id)
+    if not any(m.location_id is None or m.location_id == location_id for m in ms):
+        return None
+    return StaffMemberInfo(user.id, user.display_name, user.status)

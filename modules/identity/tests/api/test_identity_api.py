@@ -145,3 +145,13 @@ def test_sensitive_actions_are_audited(client: TestClient, tenant: TenantFixture
         .all()
     )
     assert len(rows) == 1 and rows[0].actor_id == str(tenant.admin.user_id)
+
+
+def test_get_staff_member(
+    client: TestClient, tenant: TenantFixture, other_tenant: TenantFixture, db: Session
+) -> None:
+    from modules.identity.public import get_staff_member
+
+    u = tenant.staff("server")
+    assert get_staff_member(db, tenant.tenant_id, tenant.location_id, u.user_id) is not None
+    assert get_staff_member(db, other_tenant.tenant_id, other_tenant.location_id, u.user_id) is None
