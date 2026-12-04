@@ -76,12 +76,17 @@ Emitted (aggregate_id = order_id, actor = the staff member):
 - Concurrency: every action and consumer locks the `kitchen_orders` row, so two stations
   finishing the same item at once cannot both (or neither) emit `order.item_ready`.
 - If the default station insert races, the request/consumer fails and is retried.
+- Two managers creating/renaming stations to the same name at once: the loser gets 409
+  `STATION_NAME_TAKEN` (unique index, savepoint), never a 500.
 
 ## Tests
 `modules/kitchen/tests/unit` (state machines, status derivation, routing, item-ready rule,
 sanitising) and `tests/api` (routing/snapshot, duplicates, acceptance gating, rejection,
 out-of-order, partial cancel, cross-station ready rule and event counts via `platform_outbox`,
-bump/recall, served, permissions, tenant isolation).
+bump/recall, served, permissions, tenant isolation), `tests/api/test_kitchen_qa.py` (station
+isolation, ready twice, concurrent cross-station ready and bump/recall with forced overlap,
+cancel/reject during preparation, snapshot convergence under duplicate/out-of-order delivery,
+malformed input, tenant isolation, station-name race) and `tests/api/test_route_sweep.py`.
 
 ```
 SMARTSERVE_MODULES=identity,restaurants,kitchen,tasks uv run pytest modules/kitchen tests

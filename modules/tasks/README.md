@@ -57,7 +57,7 @@ Consumed:
 | `table.available.v1` | complete open CLEAN_TABLE/CLEAR_TABLE for the table |
 
 Emitted: `task.created.v1` on every creation, `task.completed.v1` on every completion (staff or
-system). Cancellation emits no event (none in the contract).
+system), `task.cancelled.v1` on cancellation.
 
 ## Failure handling
 Handlers never commit; parse with contract models; invalid payloads are logged and dropped.
@@ -69,12 +69,17 @@ claims resolve to one winner.
 `tests/unit` (lifecycle, dedup keys) and `tests/api` (each consumer, duplicates, out-of-order
 served/vacated/payment, claim/start/complete, conflicts, release, reassign permissions,
 history, idempotent manual create, cancel, `task.*` payload validation via
-`contracts.events.validate_payload`, auth/403/404/422, tenant isolation).
+`contracts.events.validate_payload`, auth/403/404/422, tenant isolation), `tests/api/test_tasks_qa.py`
+(concurrent claim by 6 staff and concurrent complete with forced overlap, terminal-state
+actions, deactivated assignee, assignee-only rules, NUL/oversize input, direct redelivery) and
+`tests/api/test_route_sweep.py`.
 
 ## Known limitations
-- `reassign` cannot verify that `user_id` is an active staff member of the location: identity
-  exposes no public lookup yet.
+- `reassign` verifies the assignee via `identity.public.get_staff_member` (active, member of the
+  location); a user deactivated *after* assignment keeps the task until a manager reassigns it.
+- No escalation (e.g. unclaimed SERVE_ORDER after N minutes) in R1.
+- `GET` lists return at most 200 tasks (no pagination).
 - `table.payment_completed.v1` carries no table label; the label is taken from an earlier task
   for the same table when available.
-- Clearing assistance in the tables module (`/assistance/clear`) emits no event, so the
-  ASSIST_TABLE task stays open until completed/cancelled here.
+- Clearing assistance in the tables module emits `table.assistance_cleared.v1`, which completes
+  the table's open ASSIST_TABLE task.

@@ -50,7 +50,10 @@ def extract_table_token(request: Request) -> str | None:
         if request.method in _UNSAFE:
             sent = request.headers.get(CSRF_HEADER, "")
             expected = request.cookies.get(TABLE_CSRF_COOKIE, "")
-            if not expected or not hmac.compare_digest(sent, expected):
+            # bytes, not str: compare_digest raises TypeError for non-ASCII str (-> 500)
+            if not expected or not hmac.compare_digest(
+                sent.encode("utf-8", "surrogateescape"), expected.encode("utf-8", "surrogateescape")
+            ):
                 raise Forbidden("CSRF token missing or invalid", code="CSRF_FAILED")
         return cookie
     return None

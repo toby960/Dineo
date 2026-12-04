@@ -87,7 +87,14 @@ shared_kernel. Emits no events.
   and whole cancellation, rejection, other currency, payments/tips/refunds/bills), redelivery
   idempotency, 401/403 (kitchen, server)/404 cross-tenant/422, default range.
 
+- `test_reports_qa.py`: hand-computed sales/AOV/item mix across both 2026 DST changes (23h and
+  25h business days), nearest-rank percentiles, two-location scoping (incl. location-scoped staff),
+  range edges (366 days, invalid dates), empty ranges; `test_route_sweep.py`.
+
 ## Known limitations
+- **Table utilization** (CLAUDE.md §7.13) is not reported: it needs the number of tables and the
+  open hours per location, which no public interface exposes to analytics yet. Only
+  `table_session_duration` exists.
 - Aggregation is done per request (Python percentiles over per-order rows); fine for pilot
   volumes, materialised daily aggregates are a follow-up once load tests justify them.
 - Read models only see events dispatched after the module was enabled; no replay/backfill

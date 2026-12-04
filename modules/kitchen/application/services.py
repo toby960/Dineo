@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from contracts.events import (
@@ -157,8 +158,7 @@ def create_station(
         is_default=False,
         is_active=True,
     )
-    session.add(row)
-    session.flush()
+    _flush_station(session, row)
     if is_default:
         _move_default(session, current_default, row)
     record_audit(
@@ -172,6 +172,16 @@ def create_station(
         details={"name": name, "is_default": is_default},
     )
     return row
+
+
+def _flush_station(session: Session, row: StationModel) -> None:
+    """Flush a new/renamed station; a concurrent writer taking the same name is a 409, not a 500."""
+    try:
+        with session.begin_nested():
+            session.add(row)
+            session.flush()
+    except IntegrityError as exc:
+        raise Conflict("A station with this name already exists", code="STATION_NAME_TAKEN") from exc
 
 
 def _move_default(session: Session, old: StationModel, new: StationModel) -> None:
@@ -205,6 +215,7 @@ def update_station(
         if _name_taken(session, location_id, changes["name"], exclude=row.id):
             raise Conflict("A station with this name already exists", code="STATION_NAME_TAKEN")
         row.name = changes["name"]
+        _flush_station(session, row)
     if "sort" in changes:
         row.sort = changes["sort"]
     if "is_active" in changes:

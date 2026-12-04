@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header
 from fastapi.responses import JSONResponse
-from pydantic import Field
+from pydantic import Field, field_validator
 from sqlalchemy.orm import Session
 
 from contracts.permissions import Permission
@@ -17,6 +17,7 @@ from modules.tasks.domain.model import TaskKind
 from modules.tasks.infrastructure.models import TaskModel
 from shared_kernel.clock import utcnow
 from shared_kernel.db import DbSession
+from shared_kernel.errors import Conflict
 from shared_kernel.idempotency import fingerprint, run_idempotent
 from shared_kernel.ids import new_id
 from shared_kernel.schemas import ApiModel, ApiResponse
@@ -66,18 +67,30 @@ class TaskList(ApiResponse):
     tasks: list[TaskOut]
 
 
-class TaskIn(ApiModel):
+class _Input(ApiModel):
+    """Request body base: rejects NUL characters (PostgreSQL text columns cannot store them,
+    so they would otherwise surface as a 500). Candidate for shared_kernel.schemas.ApiModel."""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _reject_nul(cls, value: Any) -> Any:
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("must not contain NUL characters")
+        return value
+
+
+class TaskIn(_Input):
     title: str = Field(min_length=1, max_length=200)
     notes: str = Field("", max_length=500)
     table_id: uuid.UUID | None = None
     table_label: str | None = Field(None, max_length=60)
 
 
-class ReassignIn(ApiModel):
+class ReassignIn(_Input):
     user_id: uuid.UUID
 
 
-class CancelIn(ApiModel):
+class CancelIn(_Input):
     reason: str = Field(min_length=1, max_length=200)
 
 
@@ -130,7 +143,8 @@ def create_task(
             table_id=body.table_id,
             table_label=body.table_label,
         )
-        assert task is not None
+        if task is None:  # only if the fresh random dedup key already existed
+            raise Conflict("Task could not be created; retry", code="TASK_CREATE_CONFLICT")
         db.flush()
         return _out(task).model_dump(mode="json")
 

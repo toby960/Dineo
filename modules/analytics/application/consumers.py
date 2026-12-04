@@ -58,7 +58,8 @@ def _lock[M: Any](session: Session, model: type[M], key: dict[str, Any], default
 
 
 def _tz(session: Session, event: EventEnvelope) -> str:
-    assert event.location_id is not None
+    if event.location_id is None:
+        raise ValueError(f"{event.event_type} {event.event_id} has no location_id")
     return get_location_settings(session, event.tenant_id, event.location_id).data.timezone
 
 

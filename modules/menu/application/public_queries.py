@@ -7,6 +7,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from modules.menu.application.services import availability_map, require_current_snapshot
+from modules.menu.domain.rules import effectively_available
 from modules.menu.public import MenuSnapshot, ModifierGroupInfo, ModifierOptionInfo, OrderableItem
 
 
@@ -28,7 +29,13 @@ def get_orderable_items(
             currency=doc.currency,
             tax_category=i.tax_category,
             station_ids=tuple(i.station_ids),
-            is_available=item_avail.get(i.id, True),
+            is_available=effectively_available(
+                item_avail.get(i.id, True),
+                [
+                    (g.min_select, [option_avail.get(o.id, True) for o in g.options])
+                    for g in i.modifier_groups
+                ],
+            ),
             modifier_groups=tuple(
                 ModifierGroupInfo(
                     id=g.id,

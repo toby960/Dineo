@@ -140,7 +140,8 @@ def create_task(
     if inserted is None:
         return None
     task = session.get(TaskModel, inserted[0])
-    assert task is not None
+    if task is None:  # unreachable: row inserted in this transaction
+        raise RuntimeError(f"task {inserted[0]} vanished after insert")
     _history(session, task, "created", actor_ref(actor), None)
     emit(
         session,

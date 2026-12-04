@@ -41,7 +41,7 @@ from modules.menu.api.schemas import (
     VersionSummaryOut,
 )
 from modules.menu.application import services as svc
-from modules.menu.domain.rules import UNVERIFIED_ALLERGEN_NOTICE
+from modules.menu.domain.rules import UNVERIFIED_ALLERGEN_NOTICE, effectively_available
 from modules.menu.infrastructure.models import (
     CategoryModel,
     ItemModel,
@@ -360,7 +360,13 @@ def customer_menu(table: Customer, db: DbSession) -> CustomerMenuOut:
                     allergen_info_verified=i.allergen_info_verified,
                     allergen_notice=None if i.allergen_info_verified else UNVERIFIED_ALLERGEN_NOTICE,
                     dietary_labels=list(i.dietary_labels),
-                    is_available=item_avail.get(i.id, True),
+                    is_available=effectively_available(
+                        item_avail.get(i.id, True),
+                        [
+                            (g.min_select, [opt_avail.get(o.id, True) for o in g.options])
+                            for g in i.modifier_groups
+                        ],
+                    ),
                     modifier_groups=[
                         CustomerGroupOut(
                             id=g.id,

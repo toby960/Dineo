@@ -71,6 +71,26 @@ def _get_owned[M: (CategoryModel, ItemModel, ModifierGroupModel, ModifierOptionM
     return obj
 
 
+def _assert_name_free(
+    session: Session,
+    model: type[CategoryModel] | type[ItemModel] | type[ModifierOptionModel],
+    name: str,
+    *scope: Any,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    """Names are unique (case-insensitive) within their parent: categories per location,
+    items per category, options per modifier group. Duplicates confuse guests and staff."""
+    q = select(model.id).where(*scope, func.lower(model.name) == name.lower())
+    if exclude_id is not None:
+        q = q.where(model.id != exclude_id)
+    if session.execute(q.limit(1)).first() is not None:
+        raise Conflict(
+            f"{_LABELS[model]} named {name!r} already exists here",
+            code="DUPLICATE_NAME",
+            details=[{"field": "name"}],
+        )
+
+
 # ---------------------------------------------------------------- categories
 def list_categories(session: Session, tenant_id: uuid.UUID, location_id: uuid.UUID) -> list[CategoryModel]:
     return list(
@@ -85,6 +105,13 @@ def list_categories(session: Session, tenant_id: uuid.UUID, location_id: uuid.UU
 def create_category(
     session: Session, tenant_id: uuid.UUID, location_id: uuid.UUID, *, name: str, sort: int, is_active: bool
 ) -> CategoryModel:
+    _assert_name_free(
+        session,
+        CategoryModel,
+        name,
+        CategoryModel.tenant_id == tenant_id,
+        CategoryModel.location_id == location_id,
+    )
     row = CategoryModel(
         tenant_id=tenant_id, location_id=location_id, name=name, sort=sort, is_active=is_active
     )
@@ -101,6 +128,15 @@ def update_category(
     changes: dict[str, Any],
 ) -> CategoryModel:
     row = _get_owned(session, CategoryModel, tenant_id, location_id, category_id)
+    if changes.get("name") is not None:
+        _assert_name_free(
+            session,
+            CategoryModel,
+            changes["name"],
+            CategoryModel.tenant_id == tenant_id,
+            CategoryModel.location_id == location_id,
+            exclude_id=row.id,
+        )
     for key in ("name", "sort", "is_active"):
         if key in changes and changes[key] is not None:
             setattr(row, key, changes[key])
@@ -160,6 +196,15 @@ def _apply_item_fields(
             if data[key] is None:
                 raise ValidationFailed(f"{key} cannot be null")
             setattr(row, key, data[key])
+    if "name" in data or "category_id" in data:
+        _assert_name_free(
+            session,
+            ItemModel,
+            row.name,
+            ItemModel.tenant_id == tenant_id,
+            ItemModel.category_id == row.category_id,
+            exclude_id=row.id,
+        )
 
 
 def create_item(
@@ -328,6 +373,7 @@ def create_option(
     sort: int,
 ) -> ModifierOptionModel:
     group = get_group(session, tenant_id, location_id, group_id)
+    _assert_name_free(session, ModifierOptionModel, name, ModifierOptionModel.group_id == group.id)
     row = ModifierOptionModel(
         tenant_id=tenant_id,
         location_id=location_id,
@@ -355,6 +401,14 @@ def update_option(
     changes: dict[str, Any],
 ) -> ModifierOptionModel:
     row = get_option(session, tenant_id, location_id, option_id)
+    if changes.get("name") is not None:
+        _assert_name_free(
+            session,
+            ModifierOptionModel,
+            changes["name"],
+            ModifierOptionModel.group_id == row.group_id,
+            exclude_id=row.id,
+        )
     if changes.get("price_delta_minor") is not None:
         row.price_delta_minor = validate_price(changes["price_delta_minor"], "price_delta_minor")
     for key in ("name", "sort"):

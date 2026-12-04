@@ -15,6 +15,8 @@ Asynchronous staff and customer notifications built from domain events (CLAUDE.m
   (e.g. `order.ready:<order_id>:staff`), unique per tenant. Redelivered events (dispatcher
   inbox) *and* distinct events describing the same fact create one notification.
   Exception: `table.assistance_requested` has no request id, so its subject is the event id.
+  Keys are bounded to the 255-char column: a longer subject (e.g. the item set of a large
+  partial cancellation) is replaced by its SHA-256 (deterministic, so dedup still holds).
 - **No payment details**: content never includes amounts, tips, methods, providers,
   provider references or failure reasons; no customer personal data.
 - **External delivery**: created `PENDING`; the periodic job `notifications.deliver_due`
@@ -86,6 +88,9 @@ Real adapters must enforce timeouts and pass the idempotency key to the provider
 - api/integration: feed ordering/read state per user, dedup of duplicate facts, 401/403/404/422,
   cross-tenant 404, customer sees only own session, external failure→retry→exactly one SENT,
   ambiguous failure without duplicate message, dead-letter after max attempts.
+- `test_notifications_qa.py`: bounded dedup keys (40-item partial cancel), redelivery bypassing
+  the inbox, provider outage → backoff → exactly one message each, no payment details or
+  free-text reasons in any template, pagination limits, wrong tenant; `test_route_sweep.py`.
 
 ## Known limitations
 - Channel configuration is process-local; in-app only until real adapters are configured.

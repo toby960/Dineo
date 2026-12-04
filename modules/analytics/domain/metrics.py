@@ -61,7 +61,8 @@ def duration_stats(seconds: Sequence[float]) -> DurationStats:
     avg = Decimal(str(sum(valid))) / Decimal(len(valid))
     p50 = percentile_nearest_rank(valid, 50)
     p90 = percentile_nearest_rank(valid, 90)
-    assert p50 is not None and p90 is not None
+    if p50 is None or p90 is None:  # unreachable: valid is non-empty
+        raise RuntimeError("percentile of a non-empty sample was None")
     return DurationStats(
         len(valid),
         int(avg.quantize(Decimal(1), rounding=ROUND_HALF_UP)),

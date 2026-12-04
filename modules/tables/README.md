@@ -35,7 +35,8 @@ Orderable: SESSION_OPEN, ORDERING, ACTIVE_DINING. Joinable: those + PAYMENT_PEND
 
 ## Customer API
 * `POST /api/v1/tables/qr/{qr_token}/sessions` — no auth; rate-limited 30/min per client IP
-  and 20/min per token. Unknown/malformed token ⇒ 404 "Not found". AVAILABLE ⇒ opens
+  and 20/min per token. Unknown/malformed token (length outside 20–100 or any character outside
+the URL-safe base64 alphabet, e.g. `%00`) ⇒ 404 "Not found" without touching the database. AVAILABLE ⇒ opens
   (201); open session ⇒ joins (200) if `shared_table_sessions`, else 409 `TABLE_OCCUPIED`
   (a device already holding a token for that session may always re-scan); other states
   ⇒ 409 `TABLE_NOT_AVAILABLE`. Returns `{table_session_id, table_label, location_id,
@@ -91,10 +92,16 @@ race a bill being opened; 409 `TABLE_SESSION_NOT_ORDERABLE`).
 (auth/403/404 wrong tenant/422/404, QR + rotation, rate limit, open/join/occupied, CSRF,
 closed-session 401, cross-table isolation, staff operations, public queries),
 `tests/api/test_tables_consumers.py` (full event-driven lifecycle, duplicates, out-of-order,
-stale session, other tenant, auto-available setting).
+stale session, other tenant, auto-available setting), `tests/api/test_tables_qa.py` (token
+alphabet/entropy/rotation, expired and closed-session token reuse, two devices, invalid staff
+transitions incl. OUT_OF_SERVICE, NUL/oversize reasons, wrong tenant on every staff route) and
+`tests/api/test_route_sweep.py`.
 
 ## Known limitations
 * Rate limiter is in-process (single instance); client IP is the direct peer (configure
   proxy headers before deploying behind a load balancer).
 * No idle-session expiry job; abandoned sessions are closed by staff (`/session/close`).
 * Self-transitions (another order while ORDERING) record no history/event.
+* There is no `bill.voided`/`bill.reopened` event: if a bill is voided while the table is
+  PAYMENT_PENDING, the table cannot return to ORDERING (staff must vacate). Needs a contract.
+* A deactivated location blocks new scans but does not revoke already-issued customer tokens.

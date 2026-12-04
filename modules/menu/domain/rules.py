@@ -100,3 +100,13 @@ def group_publication_problems(group: GroupShape) -> list[dict[str, object]]:
             }
         )
     return problems
+
+
+def effectively_available(item_available: bool, groups: Iterable[tuple[int, Iterable[bool]]]) -> bool:
+    """An item can be ordered only if it is not 86'd AND every modifier group can still be
+    satisfied: at least `min_select` of its options are available.
+
+    `groups` is (min_select, option availabilities) per attached group. Without this, an item
+    whose required options are all 86'd looks orderable but every order for it is rejected.
+    """
+    return item_available and all(sum(1 for ok in opts if ok) >= min_select for min_select, opts in groups)

@@ -5,6 +5,7 @@ No database or network access here.
 
 from __future__ import annotations
 
+import hashlib
 import random
 import uuid
 from datetime import timedelta
@@ -29,6 +30,7 @@ DEFAULT_MAX_ATTEMPTS = 5
 BACKOFF_BASE_SECONDS = 5.0
 BACKOFF_CAP_SECONDS = 900.0
 MAX_ERROR_LENGTH = 1000
+MAX_DEDUP_KEY_LENGTH = 255  # notifications_notifications.dedup_key column size
 
 
 def backoff_delay(attempts: int, *, jitter: float | None = None) -> timedelta:
@@ -56,8 +58,15 @@ def dedup_key(fact: str, subject_id: uuid.UUID | str, audience: Audience) -> str
     Built from the fact (e.g. "order.ready") and its subject id (order_id, task_id...),
     never from the event_id alone, so two distinct events describing the same fact
     produce one notification.
+
+    Always fits the column: a long subject (e.g. the item set of a partial cancellation)
+    is replaced by its SHA-256, which is just as deterministic, so dedup still holds.
     """
-    return f"{fact}:{subject_id}:{audience.value}"
+    key = f"{fact}:{subject_id}:{audience.value}"
+    if len(key) <= MAX_DEDUP_KEY_LENGTH:
+        return key
+    digest = hashlib.sha256(str(subject_id).encode()).hexdigest()
+    return f"{fact}:sha256-{digest}:{audience.value}"
 
 
 def provider_idempotency_key(delivery_id: uuid.UUID) -> str:

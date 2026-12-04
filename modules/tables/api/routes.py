@@ -8,6 +8,7 @@ Customer: POST /api/v1/tables/qr/{qr_token}/sessions   (no auth; rate-limited)
 from __future__ import annotations
 
 import io
+import re
 import uuid
 from typing import Annotated
 
@@ -55,6 +56,9 @@ _scan_ip_limiter = limiter(30, 60)
 _scan_token_limiter = limiter(20, 60)
 _assistance_limiter = limiter(5, 60)
 _MIN_TOKEN_LEN, _MAX_TOKEN_LEN = 20, 100
+# QR tokens are URL-safe base64 (shared_kernel.ids.new_opaque_token). Anything else cannot
+# match, and must not reach the database (e.g. a NUL byte makes PostgreSQL raise).
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
 # ---------------------------------------------------------------- mappers
@@ -243,7 +247,7 @@ def scan_qr(qr_token: str, request: Request, response: Response, db: DbSession) 
     client = request.client.host if request.client else "unknown"
     _scan_ip_limiter.hit(f"ip:{client}")
     _scan_token_limiter.hit(f"tok:{qr_token[:_MAX_TOKEN_LEN]}")
-    if not (_MIN_TOKEN_LEN <= len(qr_token) <= _MAX_TOKEN_LEN):
+    if not (_MIN_TOKEN_LEN <= len(qr_token) <= _MAX_TOKEN_LEN) or not _TOKEN_RE.fullmatch(qr_token):
         raise NotFound("Not found")
     access = svc.open_or_join(db, qr_token, peek_claims(request))
     claims = TableClaims(

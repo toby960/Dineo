@@ -23,6 +23,14 @@ inventory, translations, AI-generated descriptions. Allergen data is never infer
 | `menu_availability` | overlay rows `(location, target_kind item|option, target_id) -> is_available`; absent row = available |
 
 * Unknown allergen/dietary codes are rejected (422 `INVALID_CODES`), never guessed.
+* Names are unique, case-insensitively, within their parent: categories per location, items
+  per category (also checked when an item moves category), options per modifier group
+  (409 `DUPLICATE_NAME`). Modifier groups may share a name ("Size" for drinks and pizzas).
+  App-level check only (no DB constraint): a simultaneous duplicate by two editors is possible.
+* Prices are strict JSON integers (`true`, `"100"`, `1.5` are 422).
+* `image_url`: `https://` + hostname (no user-info) + optional port + RFC 3986 characters only;
+  quotes, `<`, `>`, backslash and whitespace are rejected so the value is attribute-safe.
+* Text inputs containing NUL characters are 422 (PostgreSQL cannot store them).
 * Customers see `allergen_notice` ("ask staff") for items with `allergen_info_verified=false`.
 * Publication only includes active items in active categories and is refused
   (422 `MENU_NOT_PUBLISHABLE`, details per problem) if the menu is empty or an attached
@@ -45,14 +53,16 @@ Reads need `menu.read`; writes need `menu.manage`.
 
 Customer: `GET /api/v1/customer/menu` (table session via `tables.public.require_table_session`)
 — current published version with live availability; unavailable items/options are
-flagged (`is_available=false`), not hidden. 404 `MENU_NOT_PUBLISHED` when nothing published.
+flagged (`is_available=false`), not hidden. An item is also flagged unavailable when one of
+its modifier groups has fewer available options than `min_select` (it could not be ordered). 404 `MENU_NOT_PUBLISHED` when nothing published.
 
 Audit: `menu.published`, `menu.item_price_changed` (draft), `menu.availability_changed`.
 
 ## Public interface (`public.py`)
 `get_orderable_items(session, tenant_id, location_id, item_ids) -> MenuSnapshot` — resolves
 against the currently published version; missing ids are absent; `is_available` reflects
-the overlay at call time; raises `NotFound(code="MENU_NOT_PUBLISHED")`. Parsed snapshots
+the overlay at call time (effective: false when a modifier group can no longer be satisfied);
+raises `NotFound(code="MENU_NOT_PUBLISHED")`. Parsed snapshots
 are cached in-process by version id (safe: versions are immutable).
 
 ## Events
@@ -66,7 +76,10 @@ None emitted or consumed in R1.
 `modules/menu/tests/unit` (group bounds, prices, allergen codes, publish rules, snapshot
 immutability) and `modules/menu/tests/api` (auth/403/404 wrong tenant/422/404 missing,
 CRUD, draft-vs-published isolation, version immutability, availability overlay,
-`get_orderable_items`).
+`get_orderable_items`), `tests/api/test_menu_qa.py` (price/bounds/URL/NUL validation,
+duplicate names, effective availability, publish/version immutability, customer read-model
+scoping, allergen facts) and `tests/api/test_route_sweep.py` (every route: anonymous, wrong
+tenant, malformed bodies; never 5xx).
 
 ## Known limitations
 * Menu schedules (time-of-day availability) are not implemented; `get_orderable_items`

@@ -4,23 +4,43 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from modules.menu.domain.rules import MAX_GROUP_SELECT, MAX_PRICE_MINOR
 from shared_kernel.schemas import ApiModel
 
+
+class _Input(ApiModel):
+    """Request body base: rejects NUL characters (PostgreSQL text columns cannot store them,
+    so they would otherwise surface as a 500). Candidate for shared_kernel.schemas.ApiModel."""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _reject_nul(cls, value: Any) -> Any:
+        items = value if isinstance(value, list) else [value]
+        if any(isinstance(v, str) and "\x00" in v for v in items):
+            raise ValueError("must not contain NUL characters")
+        return value
+
+
 _TAX_CATEGORY = r"^[a-z0-9_]{1,40}$"
-_URL = r"^https://\S{1,990}$"
+# https only; a hostname (no user-info, so no "https://trusted@evil"); then only RFC 3986
+# URL characters, excluding quotes, angle brackets, backslash and whitespace, so the value
+# cannot break out of an HTML attribute in any renderer (receipts, emails, other clients).
+_URL = (
+    r"^https://[A-Za-z0-9][A-Za-z0-9.-]{0,252}(?::[0-9]{1,5})?"
+    r"(?:[/?#][A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]{0,900})?$"
+)
 
 
 # ---------------------------------------------------------------- categories
-class CategoryIn(ApiModel):
+class CategoryIn(_Input):
     name: str = Field(min_length=1, max_length=120)
     sort: int = Field(0, ge=0, le=100_000)
     is_active: bool = True
 
 
-class CategoryPatch(ApiModel):
+class CategoryPatch(_Input):
     name: str | None = Field(None, min_length=1, max_length=120)
     sort: int | None = Field(None, ge=0, le=100_000)
     is_active: bool | None = None
@@ -34,11 +54,11 @@ class CategoryOut(BaseModel):
 
 
 # ---------------------------------------------------------------- items
-class ItemIn(ApiModel):
+class ItemIn(_Input):
     category_id: uuid.UUID
     name: str = Field(min_length=1, max_length=160)
     description: str = Field("", max_length=2000)
-    price_minor: int = Field(ge=0, le=MAX_PRICE_MINOR)
+    price_minor: int = Field(ge=0, le=MAX_PRICE_MINOR, strict=True)  # no true->1 / "1" coercion
     tax_category: str = Field("standard", pattern=_TAX_CATEGORY)
     image_url: str | None = Field(None, pattern=_URL)
     allergens: list[str] = Field(default_factory=list, max_length=20)
@@ -49,11 +69,11 @@ class ItemIn(ApiModel):
     is_active: bool = True
 
 
-class ItemPatch(ApiModel):
+class ItemPatch(_Input):
     category_id: uuid.UUID | None = None
     name: str | None = Field(None, min_length=1, max_length=160)
     description: str | None = Field(None, max_length=2000)
-    price_minor: int | None = Field(None, ge=0, le=MAX_PRICE_MINOR)
+    price_minor: int | None = Field(None, ge=0, le=MAX_PRICE_MINOR, strict=True)
     tax_category: str | None = Field(None, pattern=_TAX_CATEGORY)
     image_url: str | None = Field(None, pattern=_URL)
     allergens: list[str] | None = Field(None, max_length=20)
@@ -82,32 +102,32 @@ class ItemOut(BaseModel):
     modifier_group_ids: list[uuid.UUID]
 
 
-class ItemGroupsIn(ApiModel):
+class ItemGroupsIn(_Input):
     group_ids: list[uuid.UUID] = Field(max_length=20)
 
 
 # ---------------------------------------------------------------- modifier groups
-class GroupIn(ApiModel):
+class GroupIn(_Input):
     name: str = Field(min_length=1, max_length=120)
     min_select: int = Field(0, ge=0, le=MAX_GROUP_SELECT)
     max_select: int = Field(1, ge=1, le=MAX_GROUP_SELECT)
 
 
-class GroupPatch(ApiModel):
+class GroupPatch(_Input):
     name: str | None = Field(None, min_length=1, max_length=120)
     min_select: int | None = Field(None, ge=0, le=MAX_GROUP_SELECT)
     max_select: int | None = Field(None, ge=1, le=MAX_GROUP_SELECT)
 
 
-class OptionIn(ApiModel):
+class OptionIn(_Input):
     name: str = Field(min_length=1, max_length=120)
-    price_delta_minor: int = Field(0, ge=0, le=MAX_PRICE_MINOR)
+    price_delta_minor: int = Field(0, ge=0, le=MAX_PRICE_MINOR, strict=True)
     sort: int = Field(0, ge=0, le=100_000)
 
 
-class OptionPatch(ApiModel):
+class OptionPatch(_Input):
     name: str | None = Field(None, min_length=1, max_length=120)
-    price_delta_minor: int | None = Field(None, ge=0, le=MAX_PRICE_MINOR)
+    price_delta_minor: int | None = Field(None, ge=0, le=MAX_PRICE_MINOR, strict=True)
     sort: int | None = Field(None, ge=0, le=100_000)
 
 
@@ -129,7 +149,7 @@ class GroupOut(BaseModel):
 
 
 # ---------------------------------------------------------------- availability
-class AvailabilityIn(ApiModel):
+class AvailabilityIn(_Input):
     is_available: bool
 
 

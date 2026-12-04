@@ -2,32 +2,46 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from shared_kernel.schemas import ApiModel
+
+
+class _Input(ApiModel):
+    """Request body base: rejects NUL characters (PostgreSQL text columns cannot store them,
+    so they would otherwise surface as a 500). Candidate for shared_kernel.schemas.ApiModel."""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _reject_nul(cls, value: Any) -> Any:
+        items = value if isinstance(value, list) else [value]
+        if any(isinstance(v, str) and "\x00" in v for v in items):
+            raise ValueError("must not contain NUL characters")
+        return value
+
 
 _LABEL = r"^[A-Za-z0-9][A-Za-z0-9 _\-./#]{0,39}$"
 
 AssistanceReason = Literal["help", "allergy_question", "payment", "order_issue", "other"]
 
 
-class TableIn(ApiModel):
+class TableIn(_Input):
     label: str = Field(min_length=1, max_length=40, pattern=_LABEL)
     capacity: int = Field(4, ge=1, le=100)
 
 
-class TablePatch(ApiModel):
+class TablePatch(_Input):
     label: str | None = Field(None, min_length=1, max_length=40, pattern=_LABEL)
     capacity: int | None = Field(None, ge=1, le=100)
 
 
-class ReasonIn(ApiModel):
+class ReasonIn(_Input):
     reason: str | None = Field(None, max_length=200)
 
 
-class RequiredReasonIn(ApiModel):
+class RequiredReasonIn(_Input):
     reason: str = Field(min_length=1, max_length=200)
 
 
@@ -98,7 +112,7 @@ class CustomerSessionOut(BaseModel):
     assistance_requested: bool
 
 
-class AssistanceIn(ApiModel):
+class AssistanceIn(_Input):
     reason: AssistanceReason = "help"
 
 
