@@ -18,8 +18,13 @@ def _imports(path: Path) -> list[str]:
         if isinstance(node, ast.Import):
             out += [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            out.append(node.module)
-            out += [f"{node.module}.{a.name}" for a in node.names if node.module == "modules"]
+            if node.module.startswith("modules.") and node.module.count(".") == 1:
+                # `from modules.x import public` -> modules.x.public
+                out += [f"{node.module}.{a.name}" for a in node.names]
+            elif node.module == "modules":
+                out += [f"modules.{a.name}" for a in node.names]
+            else:
+                out.append(node.module)
     return out
 
 
