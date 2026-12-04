@@ -95,17 +95,12 @@ forecasting/anomaly/audit. Module folders are reserved but not created.
 | 2 Wave 2: ordering, billing | done, verified by lead |
 | 3 Integration: all modules enabled; backend E2E journey (§12.5 steps 1–13) and resilience / tenant-isolation tests (§12.6) | done — `tests/e2e` |
 | 4 Frontend (`apps/web`): guest, kitchen, staff, admin; Playwright journey | done — verified on a fresh stack |
-| 5 Hardening (load-test harness, security review, backups) | not started |
+| 5 Hardening / senior QA: security, money core, operations modules, DB & migrations, UI, load | done — `docs/testing/QA_REPORT.md` |
 
-Backend suite: 388 tests green (ruff, ruff format, mypy clean). Web: eslint + tsc clean,
-vitest 26/26, production build OK, Playwright 2/2 (full journey + unknown QR) against a real API.
+Backend suite: 2,779 tests green (ruff, mypy, bandit, pip-audit clean). Web: 45 unit tests, 126
+Playwright specs (desktop + mobile, axe). Load: Pilot profile passes on the default config.
 
-## Known gaps / backlog (before pilot)
+## Backlog
 
-- Allergen/dietary code list is duplicated in the web app (`lib/menu-codes.ts`); expose an endpoint.
-- Tasks show user IDs, not staff names (needs an identity name-lookup read model).
-- Login does not redirect by role (kitchen users land on the staff home).
-- `payment_timing = before_preparation` is not supported yet; only pay-after-dining.
-- Rate limiter and SSE broker are in-process: single API instance only until moved to Redis.
-- No idle table-session expiry job; no menu availability schedules.
-- No load-test harness yet (Phase 5); no capacity claims are made.
+See "Accepted risks and backlog" in `docs/testing/QA_REPORT.md`. Before a public launch: an
+external penetration test and a real payment provider adapter.

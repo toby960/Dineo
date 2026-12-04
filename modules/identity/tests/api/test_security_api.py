@@ -588,3 +588,34 @@ def test_public_routes_still_exist(app: FastAPI) -> None:
         if path.startswith("/api/v1/tables") and "tables" not in app.state.registry.modules:
             continue
         assert method.lower() in schema.get(path, {}), (method, path)
+
+
+def test_temporary_password_must_be_changed_before_any_other_call(
+    client: TestClient, tenant: TenantFixture
+) -> None:
+    """A user created or reset by an admin holds a temporary password: the API (not just the UI)
+    allows only me/password/logout until it is changed."""
+    user = tenant.staff("server")
+    r = client.post(
+        f"/api/v1/users/{user.user_id}/password-reset",
+        headers=tenant.admin.headers,
+        json={"new_password": "Reset-Password-2026"},
+    )
+    assert r.status_code == 204
+    temp = tenant.login(user.email, "Reset-Password-2026")
+
+    blocked = client.get(tenant.url("/tables"), headers=temp.headers)
+    assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "PASSWORD_CHANGE_REQUIRED"
+    me = client.get(ME, headers=temp.headers)
+    assert me.status_code == 200 and me.json()["must_change_password"] is True
+
+    r = client.post(
+        "/api/v1/auth/password",
+        headers=temp.headers,
+        json={"current_password": "Reset-Password-2026", "new_password": "Brand-New-Pass-77"},
+    )
+    assert r.status_code == 200
+    client.cookies.clear()
+    fresh = _bearer(r.json()["access_token"])
+    assert client.get(tenant.url("/tables"), headers=fresh).status_code == 200
+    assert client.get(ME, headers=fresh).json()["must_change_password"] is False

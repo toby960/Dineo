@@ -85,10 +85,22 @@ def _extract_token(request: Request) -> str | None:
     return None
 
 
+# Reachable while a temporary password is still in use (everything else: 403).
+_PASSWORD_CHANGE_ALLOWED = frozenset(
+    {"/api/v1/auth/me", "/api/v1/auth/password", "/api/v1/auth/logout", "/api/v1/auth/logout-all"}
+)
+
+
+def _enforce_password_change(request: Request, principal: StaffPrincipal) -> StaffPrincipal:
+    if principal.must_change_password and request.url.path not in _PASSWORD_CHANGE_ALLOWED:
+        raise Forbidden("Change your temporary password before continuing", code="PASSWORD_CHANGE_REQUIRED")
+    return principal
+
+
 def resolve_principal(request: Request, session: Session) -> StaffPrincipal:
     cached = getattr(request.state, "staff_principal", None)
     if isinstance(cached, StaffPrincipal):
-        return cached
+        return _enforce_password_change(request, cached)
     token = _extract_token(request)
     if not token:
         raise Unauthenticated("Authentication required")
@@ -100,7 +112,7 @@ def resolve_principal(request: Request, session: Session) -> StaffPrincipal:
         raise Unauthenticated("Invalid token", code="TOKEN_INVALID") from exc
     principal = load_principal(session, user_id, tv)
     request.state.staff_principal = principal
-    return principal
+    return _enforce_password_change(request, principal)
 
 
 def require_staff(*permissions: Permission) -> Callable[..., StaffPrincipal]:

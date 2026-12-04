@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError, STAFF_UNAUTHORIZED_EVENT } from "@/lib/api/client";
+import { passwordChangePath } from "./password";
 import type { Location, Me } from "./types";
 
 interface StaffState {
@@ -44,6 +45,8 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) {
           router.replace(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+        } else if (e instanceof ApiError && e.code === "PASSWORD_CHANGE_REQUIRED") {
+          router.replace(passwordChangePath(window.location.pathname));
         } else if (!cancelled) {
           setError(e instanceof Error ? e.message : "Failed to load your account");
         }

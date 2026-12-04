@@ -259,11 +259,28 @@ def ensure_users(c: Client) -> None:
             json={
                 "email": s["email"],
                 "display_name": s["name"],
-                "temporary_password": s["password"],
+                "temporary_password": f"{s['password']}-setup",
                 "memberships": [{"location_id": c.location_id, "roles": [s["role"]]}],
             },
         )
+        _complete_first_login(s["email"], f"{s['password']}-setup", s["password"])
         print(f"  user: {s['email']} ({s['role']})")
+
+
+def _complete_first_login(email: str, temporary: str, final: str) -> None:
+    """The API refuses everything but a password change while a temporary password is in use.
+    Demo accounts get their documented password set here so they can log straight in."""
+    with httpx.Client(base_url=API, timeout=20.0) as http:
+        res = http.post("/api/v1/auth/login", json={"email": email, "password": temporary})
+        if res.status_code != 200:
+            raise SystemExit(f"login {email} -> {res.status_code}: {res.text[:300]}")
+        res = http.post(
+            "/api/v1/auth/password",
+            headers={"Authorization": f"Bearer {res.json()['access_token']}"},
+            json={"current_password": temporary, "new_password": final},
+        )
+        if res.status_code != 200:
+            raise SystemExit(f"password change {email} -> {res.status_code}: {res.text[:300]}")
 
 
 def ensure_stations(c: Client) -> dict[str, str]:

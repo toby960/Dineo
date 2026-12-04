@@ -28,6 +28,9 @@ Demo logins (local only, synthetic data), at http://localhost:3000/login:
 | server | server@demo-bistro.example | DemoServer#2026 |
 | cashier | cashier@demo-bistro.example | DemoCashier#2026 |
 
+Staff created by an admin get a temporary password and must set their own on first sign-in
+(the API enforces this). The seed completes that step for the demo accounts above.
+
 Guests open a table by visiting a printed QR URL (`/t/<token>`). Payments use the
 built-in fake provider (`/fake-pay/<ref>`); no real cards are involved.
 
@@ -35,8 +38,13 @@ built-in fake provider (`/fake-pay/<ref>`); no real cards are involved.
 
 ```bash
 make check          # ruff + mypy + pytest (isolated test DB per run)
-make e2e            # Playwright end-to-end journey (needs api + web running)
+make e2e            # Playwright: every screen, desktop + mobile (needs api + web running)
+uv run python -m tests.load --quick   # load smoke against a running API (see tests/load/README.md)
 ```
+
+QA plan and results: `docs/testing/QA_PLAN.md`, `docs/testing/QA_REPORT.md`,
+`docs/testing/LOAD_TEST_REPORT.md`. Operations (backups, migrations, proxy setup):
+`docs/operations/RUNBOOK.md`.
 
 ## Layout
 

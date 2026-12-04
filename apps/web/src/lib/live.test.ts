@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLiveQuery } from "./live";
+import { kitchenHintFilter, useLiveQuery, type Hint } from "./live";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -68,5 +68,26 @@ describe("useLiveQuery", () => {
     await act(() => result.current.refresh());
     expect(result.current.data).toBe("ok");
     expect((result.current.error as Error).message).toBe("down");
+  });
+});
+
+describe("kitchenHintFilter", () => {
+  const hint = (event_type: string, station_id?: string) =>
+    ({ event_type, aggregate_id: "a", occurred_at: "2026-12-04T00:00:00Z", station_id }) as Hint;
+
+  it("keeps kitchen and order hints, drops table/task/bill/payment noise", () => {
+    const f = kitchenHintFilter("all");
+    expect(f(hint("kitchen.ticket_updated.v1"))).toBe(true);
+    expect(f(hint("order.submitted.v1"))).toBe(true);
+    for (const t of ["table.status_changed.v1", "task.created.v1", "bill.created.v1", "payment.succeeded.v1"]) {
+      expect(f(hint(t))).toBe(false);
+    }
+  });
+
+  it("drops other stations' ticket hints when a station is selected", () => {
+    const f = kitchenHintFilter("grill");
+    expect(f(hint("kitchen.ticket_updated.v1", "grill"))).toBe(true);
+    expect(f(hint("kitchen.ticket_updated.v1", "bar"))).toBe(false);
+    expect(f(hint("order.cancelled.v1"))).toBe(true); // no station: may affect any ticket
   });
 });

@@ -6,7 +6,7 @@ import { Alert, Badge, Button, Card, EmptyState, LiveDot, PageHeader, Segmented,
 import { api } from "@/lib/api/client";
 import type { StationList, TicketItemOut, TicketOut, TicketSnapshot } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
-import { useLiveQuery } from "@/lib/live";
+import { kitchenHintFilter, useLiveQuery } from "@/lib/live";
 import { itemStatus, humanize } from "@/lib/status";
 import { useStaff } from "@/lib/staff/context";
 import { formatTime } from "@/lib/time";
@@ -63,7 +63,16 @@ export default function KitchenPage() {
     },
     [loc, view, stationId],
   );
-  const live = useLiveQuery(fetcher, { sseUrl: allowed ? loc("/realtime") : null, fallbackMs: 10_000, enabled: allowed });
+  const hintFilter = useMemo(() => kitchenHintFilter(stationId), [stationId]);
+  // Every event in the location is hinted (~40/s at peak): keep only ticket-relevant ones and
+  // coalesce them so a busy kitchen does not refetch the snapshot for each hint (LT-7).
+  const live = useLiveQuery(fetcher, {
+    sseUrl: allowed ? loc("/realtime") : null,
+    fallbackMs: 10_000,
+    enabled: allowed,
+    filter: hintFilter,
+    debounceMs: 400,
+  });
   const { refresh } = live;
 
   // Refetch when filter/view changes (the hook's fetcher ref updates every render).

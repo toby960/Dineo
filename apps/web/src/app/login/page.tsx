@@ -5,6 +5,7 @@ import { Suspense, useState } from "react";
 import { Alert, Button, Card, Field, Input } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api/client";
 import { homeFor, safeNext } from "@/lib/staff/home";
+import { passwordChangePath } from "@/lib/staff/password";
 import type { Me } from "@/lib/staff/types";
 
 function LoginForm() {
@@ -21,8 +22,11 @@ function LoginForm() {
     setError(null);
     try {
       const res = await api<{ user: Me }>("/api/v1/auth/login", { method: "POST", body: { email, password } });
+      const destination = safeNext(params.get("next")) ?? homeFor(res.user);
+      // A temporary password must be replaced first (the API refuses everything else).
+      if (res.user.must_change_password) router.replace(passwordChangePath(destination));
       // An explicit ?next= (e.g. after a session expired) wins; otherwise land by role.
-      router.replace(safeNext(params.get("next")) ?? homeFor(res.user));
+      else router.replace(destination);
     } catch (err) {
       setError(errorMessage(err));
     } finally {

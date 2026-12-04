@@ -45,6 +45,36 @@ test.describe("sign-in and access", () => {
     });
   }
 
+  test("a temporary password must be replaced before anything else", async ({ page, baseURL }) => {
+    const admin = await StaffApi.standalone(baseURL!, "admin");
+    const email = `qa-temp-${Date.now().toString(36)}@demo-bistro.example`;
+    try {
+      await admin.send("POST", "/api/v1/users", {
+        email,
+        display_name: "QA Temp",
+        temporary_password: "Temporary-Pass-2026",
+        memberships: [{ location_id: admin.locationId, roles: ["server"] }],
+      });
+    } finally {
+      await admin.dispose();
+    }
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill("Temporary-Pass-2026");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/account\/password\?required=1/);
+    await expect(page.getByRole("heading", { name: "Set your password" })).toBeVisible();
+    // the API refuses staff screens until the password is changed: going there bounces back
+    await page.goto("/staff");
+    await expect(page).toHaveURL(/\/account\/password\?required=1/);
+    await page.getByLabel("Temporary password").fill("Temporary-Pass-2026");
+    await page.getByLabel("New password", { exact: true }).fill("My-Own-Floor-Pass-77");
+    await page.getByLabel("Confirm new password").fill("My-Own-Floor-Pass-77");
+    await page.getByRole("button", { name: "Save password" }).click();
+    await expect(page).toHaveURL(/\/staff$/);
+    await expect(page.getByRole("heading", { name: /^Floor$/ })).toBeVisible();
+  });
+
   test("an explicit ?next= wins over the role landing, but external targets are ignored", async ({ page }) => {
     await loginUI(page, "kitchen", "/staff/orders");
     await expect(page).toHaveURL(/\/staff\/orders$/);

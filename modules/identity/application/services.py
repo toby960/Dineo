@@ -34,6 +34,7 @@ class StaffPrincipal:
     email: str
     display_name: str
     memberships: tuple[Membership, ...]
+    must_change_password: bool = False
 
     def permissions_at(self, location_id: uuid.UUID | None) -> frozenset[Permission]:
         return permissions_at(list(self.memberships), location_id)
@@ -70,7 +71,12 @@ def load_principal(session: Session, user_id: uuid.UUID, token_version: int) -> 
     if user is None or user.status != "active" or user.token_version != token_version:
         raise Unauthenticated("Session is no longer valid", code="SESSION_REVOKED")
     return StaffPrincipal(
-        user.id, user.tenant_id, user.email, user.display_name, _memberships(session, user.id)
+        user.id,
+        user.tenant_id,
+        user.email,
+        user.display_name,
+        _memberships(session, user.id),
+        must_change_password=user.must_change_password,
     )
 
 

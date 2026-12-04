@@ -28,6 +28,7 @@ ADMIN_URL = os.environ.get(
 )
 BOOTSTRAP = {"X-Bootstrap-Token": "test-bootstrap-token"}
 DEFAULT_PASSWORD = "correct-horse-battery"
+TEMPORARY_PASSWORD = "temporary-horse-battery"  # replaced on first login by staff()
 
 
 def _create_database() -> str:
@@ -147,7 +148,7 @@ class TenantFixture:
             json={
                 "email": email,
                 "display_name": f"Staff {self._counter[0]}",
-                "temporary_password": DEFAULT_PASSWORD,
+                "temporary_password": TEMPORARY_PASSWORD,
                 "memberships": [
                     {
                         "location_id": str(self.location_id) if location_scoped else None,
@@ -157,7 +158,16 @@ class TenantFixture:
             },
         )
         assert r.status_code == 201, r.text
-        return self.login(email)
+        # first login must replace the temporary password (enforced by the API)
+        temp = self.login(email, TEMPORARY_PASSWORD)
+        r = self.client.post(
+            "/api/v1/auth/password",
+            headers=temp.headers,
+            json={"current_password": TEMPORARY_PASSWORD, "new_password": DEFAULT_PASSWORD},
+        )
+        assert r.status_code == 200, r.text
+        self.client.cookies.clear()
+        return StaffUser(temp.user_id, email, r.json()["access_token"])
 
     def url(self, path: str) -> str:
         """Location-scoped URL helper: url('/menu/items') -> /api/v1/locations/{id}/menu/items"""

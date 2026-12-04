@@ -9,9 +9,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
  */
 export function useLiveQuery<T>(
   fetcher: (signal: AbortSignal) => Promise<T>,
-  opts: { sseUrl?: string | null; fallbackMs?: number; enabled?: boolean; filter?: (hint: Hint) => boolean } = {},
+  opts: {
+    sseUrl?: string | null;
+    fallbackMs?: number;
+    enabled?: boolean;
+    filter?: (hint: Hint) => boolean;
+    /** Coalesce bursts of hints into one refetch (busy screens: raise to cut snapshot load). */
+    debounceMs?: number;
+  } = {},
 ) {
-  const { sseUrl, fallbackMs = 20000, enabled = true } = opts;
+  const { sseUrl, fallbackMs = 20000, enabled = true, debounceMs = 150 } = opts;
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
@@ -45,8 +52,8 @@ export function useLiveQuery<T>(
 
   const schedule = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void refresh(), 150); // coalesce bursts of hints
-  }, [refresh]);
+    timer.current = setTimeout(() => void refresh(), debounceMs); // coalesce bursts of hints
+  }, [refresh, debounceMs]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -118,4 +125,13 @@ export interface Hint {
   task_id?: string;
   status?: string;
   kind?: string;
+}
+
+/** KDS: only kitchen/order hints can change tickets; skip other stations' hints when filtered. */
+export function kitchenHintFilter(stationId: string | "all") {
+  return (hint: Hint) => {
+    if (!hint.event_type.startsWith("kitchen.") && !hint.event_type.startsWith("order.")) return false;
+    const station = (hint as Hint & { station_id?: string }).station_id;
+    return stationId === "all" || !station || station === stationId;
+  };
 }
