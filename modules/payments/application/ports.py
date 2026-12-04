@@ -1,0 +1,94 @@
+"""Payment provider port. Adapters translate provider payloads into these neutral types;
+nothing provider-specific may leak past this boundary into the domain or the database."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, Protocol
+
+ProviderEventType = Literal[
+    "payment.succeeded", "payment.failed", "refund.succeeded", "refund.failed", "other"
+]
+
+
+class ProviderError(Exception):
+    """Provider unreachable, timed out or returned a server error. Never implies success."""
+
+
+class WebhookVerificationError(Exception):
+    """Signature missing/invalid/expired or payload malformed. Nothing may be changed."""
+
+    def __init__(self, message: str, code: str = "WEBHOOK_SIGNATURE_INVALID") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class CheckoutRequest:
+    payment_id: uuid.UUID
+    tenant_id: uuid.UUID
+    location_id: uuid.UUID
+    amount_minor: int  # total charged (bill portion + tip)
+    currency: str
+
+
+@dataclass(frozen=True)
+class CheckoutSession:
+    provider_reference: str
+    redirect_url: str
+
+
+@dataclass(frozen=True)
+class RefundResult:
+    provider_refund_reference: str
+    status: Literal["succeeded", "pending", "failed"]
+    failure_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class ProviderEvent:
+    provider_event_id: str
+    type: ProviderEventType
+    provider_reference: str | None
+    amount_minor: int | None
+    currency: str | None
+    provider_refund_reference: str | None = None
+    failure_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class ProviderTransaction:
+    """Provider-side view of a checkout, for reconciliation."""
+
+    provider_reference: str
+    status: Literal["open", "approved", "declined", "expired"]
+    amount_minor: int
+    currency: str
+    refunded_minor: int
+    created_at: datetime
+
+
+class PaymentGateway(Protocol):
+    name: str
+    timeout_seconds: float
+
+    def create_checkout(self, request: CheckoutRequest) -> CheckoutSession:
+        """Raises ProviderError on outage/timeout."""
+        ...
+
+    def refund(self, provider_reference: str, amount_minor: int, idempotency_key: str) -> RefundResult:
+        """Idempotent per idempotency_key. Raises ProviderError on outage/timeout."""
+        ...
+
+    def verify_webhook(self, headers: Mapping[str, str], raw_body: bytes) -> ProviderEvent:
+        """Raises WebhookVerificationError on bad/expired signature or malformed body."""
+        ...
+
+    def list_transactions(
+        self, tenant_id: uuid.UUID, location_id: uuid.UUID, start: datetime, end: datetime
+    ) -> list[ProviderTransaction]:
+        """Provider records created in [start, end). Raises ProviderError on outage."""
+        ...
