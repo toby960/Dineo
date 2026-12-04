@@ -12,6 +12,9 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Live operational UI: data is fetched client-side and refreshed via SSE hints.
   cacheComponents: false,
+  // SSE (text/event-stream) is proxied through /api/*; gzip buffers the stream so
+  // EventSource never sees events. Compression belongs to the reverse proxy/CDN anyway.
+  compress: false,
   // Same-origin proxy so httpOnly cookies + CSRF double-submit work without CORS.
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${API_ORIGIN}/api/:path*` }];

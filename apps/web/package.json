@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "gen:api": "openapi-typescript http://127.0.0.1:8000/api/v1/openapi.json -o src/lib/api/schema.d.ts"
+    "gen:api": "openapi-typescript http://127.0.0.1:8000/api/v1/openapi.json -o src/lib/api/schema.d.ts",
+    "gen:api:file": "cd ../.. && PYTHONPATH=.:packages:apps/api:apps/worker uv run python scripts/export_openapi.py apps/web/.openapi.json && cd apps/web && openapi-typescript .openapi.json -o src/lib/api/schema.d.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",

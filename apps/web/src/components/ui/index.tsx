@@ -8,7 +8,7 @@ import type {
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from "react";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "sm" | "md" | "lg";
@@ -168,5 +168,197 @@ export function LiveDot({ connected }: { connected: boolean }) {
       <span className={clsx("h-2 w-2 rounded-full", connected ? "bg-emerald-500" : "bg-amber-500")} />
       {connected ? "Live" : "Reconnecting…"}
     </span>
+  );
+}
+
+/**
+ * Accessible modal built on the native <dialog> (focus trap, Esc to close, inert background).
+ * Renders nothing when closed.
+ */
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+  size = "md",
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  size?: "sm" | "md" | "lg";
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) {
+      if (typeof d.showModal === "function") d.showModal();
+      else d.setAttribute("open", "");
+    }
+    if (!open && d.open) d.close();
+  }, [open]);
+  if (!open) return null;
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) onClose();
+      }}
+      className={clsx(
+        "m-auto w-[calc(100%-2rem)] rounded-2xl bg-white p-0 text-ink-900 shadow-xl backdrop:bg-ink-900/40",
+        { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-3xl" }[size],
+      )}
+    >
+      <div className="flex max-h-[85dvh] flex-col">
+        <div className="flex items-start justify-between gap-3 border-b border-ink-100 px-5 py-4">
+          <h2 id={titleId} className="text-lg font-semibold">
+            {title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="-mr-2 -mt-1 rounded-md px-2 py-1 text-xl leading-none text-ink-500 hover:bg-ink-100"
+          >
+            ×
+          </button>
+        </div>
+        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-ink-100 px-5 py-3">{footer}</div>}
+      </div>
+    </dialog>
+  );
+}
+
+/** Confirmation step for consequential actions (vacate, rotate QR, refund, request bill...). */
+export function ConfirmDialog({
+  open,
+  title,
+  children,
+  confirmLabel = "Confirm",
+  tone = "primary",
+  busy = false,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  children?: ReactNode;
+  confirmLabel?: string;
+  tone?: "primary" | "danger";
+  busy?: boolean;
+  error?: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onCancel}
+      title={title}
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant={tone} onClick={onConfirm} loading={busy}>
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-sm text-ink-700">
+        {children}
+        {error && <Alert>{error}</Alert>}
+      </div>
+    </Modal>
+  );
+}
+
+export function Checkbox({
+  label,
+  description,
+  className,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & { label: ReactNode; description?: ReactNode }) {
+  const id = useId();
+  return (
+    <div className={clsx("flex items-start gap-2", className)}>
+      <input
+        id={id}
+        type="checkbox"
+        className="mt-0.5 h-4 w-4 shrink-0 rounded border-ink-300 accent-brand-600"
+        {...rest}
+      />
+      <label htmlFor={id} className="text-sm text-ink-900">
+        {label}
+        {description && <span className="block text-xs text-ink-500">{description}</span>}
+      </label>
+    </div>
+  );
+}
+
+/** Segmented control / tab list. Uses aria-pressed buttons (state filter, not page tabs). */
+export function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  size = "md",
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: ReactNode }[];
+  label: string;
+  size?: "md" | "lg";
+}) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex flex-wrap rounded-lg border border-ink-300 bg-white p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={clsx(
+            "rounded-md font-medium transition-colors",
+            size === "lg" ? "px-4 py-2.5 text-base" : "px-3 py-1.5 text-sm",
+            value === o.value ? "bg-brand-600 text-white" : "text-ink-700 hover:bg-ink-100",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Tone-coloured status pill; text always carries the meaning. */
+export function StatusBadge({ meta, className }: { meta: { label: string; tone: Tone }; className?: string }) {
+  return (
+    <Badge tone={meta.tone} className={className}>
+      {meta.label}
+    </Badge>
+  );
+}
+
+export function Table({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={clsx("overflow-x-auto rounded-xl border border-ink-300/70 bg-white", className)}>
+      <table className="w-full text-left text-sm [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:font-medium [&_th]:text-ink-500 [&_thead]:border-b [&_thead]:border-ink-100 [&_tbody_tr]:border-t [&_tbody_tr]:border-ink-100">
+        {children}
+      </table>
+    </div>
   );
 }

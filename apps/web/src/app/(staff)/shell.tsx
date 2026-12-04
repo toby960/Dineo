@@ -4,6 +4,7 @@ import clsx from "clsx";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Select } from "@/components/ui";
+import { NotificationsBell } from "@/components/staff/NotificationsBell";
 import { useStaff } from "@/lib/staff/context";
 
 interface NavItem {
@@ -63,6 +64,7 @@ export function StaffShell({ children }: { children: React.ReactNode }) {
               ))}
             </Select>
           )}
+          <NotificationsBell />
           <span className="hidden text-sm text-ink-500 sm:inline">{me.display_name}</span>
           <button onClick={() => void logout()} className="rounded-md px-2 py-1.5 text-sm text-ink-700 hover:bg-ink-100">
             Sign out

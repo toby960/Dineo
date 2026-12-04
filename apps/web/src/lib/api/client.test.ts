@@ -28,7 +28,7 @@ describe("api client", () => {
 
   it("maps network failure to NETWORK_ERROR", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
-    const err = await api("/api/v1/x").catch((e) => e);
+    const err = (await api("/api/v1/x").catch((e: unknown) => e)) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
     expect(err.code).toBe("NETWORK_ERROR");
   });
