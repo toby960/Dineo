@@ -85,7 +85,7 @@ def test_critical_journey(client: TestClient, tenant: TenantFixture, db: Session
     size = ok(
         j.staff(manager, "POST", "/menu/modifier-groups", {"name": "Size", "min_select": 1, "max_select": 1})
     )
-    regular = ok(j.staff(manager, "POST", f"/menu/modifier-groups/{size['id']}/options", {"name": "Regular"}))
+    ok(j.staff(manager, "POST", f"/menu/modifier-groups/{size['id']}/options", {"name": "Regular"}))
     large = ok(
         j.staff(
             manager,
