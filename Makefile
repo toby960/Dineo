@@ -1,0 +1,37 @@
+export PYTHONPATH := .:packages:apps/api:apps/worker
+UV := uv run
+
+.PHONY: db-up db-down install migrate api worker test test-module lint format typecheck check seed web e2e
+
+db-up:            ## start dev Postgres on :55432
+	docker compose -f infra/docker/docker-compose.yml up -d db
+db-down:
+	docker compose -f infra/docker/docker-compose.yml down
+install:
+	uv sync
+	cd apps/web && pnpm install
+migrate:
+	$(UV) python -m smartserve_api.migrate upgrade heads
+api:
+	$(UV) uvicorn smartserve_api.main:create_app --factory --reload --port 8000
+worker:
+	$(UV) python -m smartserve_worker.main
+seed:
+	$(UV) python scripts/seed_demo.py
+test:
+	$(UV) pytest
+test-module:      ## make test-module M=menu
+	$(UV) pytest modules/$(M)
+lint:
+	$(UV) ruff check .
+	$(UV) ruff format --check .
+format:
+	$(UV) ruff check . --fix
+	$(UV) ruff format .
+typecheck:
+	$(UV) mypy packages modules apps/api apps/worker
+check: lint typecheck test
+web:
+	cd apps/web && pnpm dev
+e2e:
+	cd apps/web && pnpm e2e

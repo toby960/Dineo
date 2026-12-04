@@ -1,0 +1,150 @@
+"""FastAPI application factory (API/BFF layer)."""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from shared_kernel.config import get_settings
+from shared_kernel.correlation import get_correlation_id, set_correlation_id
+from shared_kernel.db import get_engine, session_factory
+from shared_kernel.dispatcher import Dispatcher
+from shared_kernel.errors import AppError, error_body
+from shared_kernel.jobs import JobRunner
+from shared_kernel.logging import configure_logging, get_logger
+from shared_kernel.realtime import broker
+from smartserve_api.modules import build_registry
+from smartserve_api.onboarding import router as onboarding_router
+from smartserve_api.realtime import customer_router
+from smartserve_api.realtime import router as realtime_router
+
+log = get_logger("smartserve.api")
+_UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def create_app(modules: list[str] | None = None) -> FastAPI:
+    settings = get_settings()
+    configure_logging(json_logs=settings.log_json)
+    registry = build_registry(modules)
+    dispatcher = Dispatcher(
+        registry, session_factory, max_attempts=settings.outbox_max_attempts, sinks=[broker]
+    )
+    jobs = JobRunner(registry, session_factory)
+    stop = threading.Event()
+
+    def _poll() -> None:
+        while not stop.wait(1.0):
+            try:
+                dispatcher.dispatch_pending()
+                jobs.run_due()
+            except Exception:
+                log.exception("background dispatch failed")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        thread = None
+        if settings.background_dispatch:
+            thread = threading.Thread(target=_poll, name="outbox-dispatcher", daemon=True)
+            thread.start()
+        yield
+        stop.set()
+        if thread:
+            thread.join(timeout=5)
+
+    app = FastAPI(
+        title="SmartServe AI API",
+        version="0.1.0",
+        openapi_url="/api/v1/openapi.json",
+        docs_url="/api/docs",
+        lifespan=lifespan,
+    )
+    app.state.registry = registry
+    app.state.dispatcher = dispatcher
+    app.state.jobs = jobs
+
+    @app.middleware("http")
+    async def correlation_and_dispatch(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        incoming = request.headers.get("x-correlation-id")
+        try:
+            cid = str(uuid.UUID(incoming)) if incoming else str(uuid.uuid4())
+        except ValueError:
+            cid = str(uuid.uuid4())
+        set_correlation_id(cid)
+        response = await call_next(request)
+        response.headers["X-Correlation-Id"] = cid
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Cache-Control", "no-store")
+        if settings.event_dispatch == "inline" and request.method in _UNSAFE:
+            try:
+                await run_in_threadpool(dispatcher.dispatch_pending)
+            except Exception:  # dispatch failure must never fail the committed request
+                log.exception("inline dispatch failed")
+        return response
+
+    @app.exception_handler(AppError)
+    async def app_error(_: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(
+            error_body(exc.code, exc.message, exc.details, get_correlation_id()),
+            status_code=exc.status_code,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        details = [
+            {"loc": list(e.get("loc", [])), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()
+        ]
+        return JSONResponse(
+            error_body("VALIDATION_FAILED", "Request validation failed", details, get_correlation_id()),
+            status_code=422,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 401: "UNAUTHENTICATED"}.get(
+            exc.status_code, "HTTP_ERROR"
+        )
+        return JSONResponse(
+            error_body(code, str(exc.detail), [], get_correlation_id()),
+            status_code=exc.status_code,
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled(_: Request, exc: Exception) -> JSONResponse:
+        log.exception("unhandled error", exc_info=exc)
+        return JSONResponse(
+            error_body("INTERNAL_ERROR", "An unexpected error occurred", [], get_correlation_id()),
+            status_code=500,
+        )
+
+    @app.get("/api/health/live", tags=["health"])
+    def live() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/health/ready", tags=["health"])
+    def ready() -> JSONResponse:
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("select 1"))
+        except Exception:
+            return JSONResponse({"status": "unavailable", "database": "down"}, status_code=503)
+        return JSONResponse({"status": "ok", "database": "up", "modules": registry.modules})
+
+    app.include_router(onboarding_router)
+    app.include_router(realtime_router)
+    if "tables" in registry.modules:
+        app.include_router(customer_router())
+    for router in registry.routers:
+        app.include_router(router)
+    return app

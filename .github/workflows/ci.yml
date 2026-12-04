@@ -1,0 +1,31 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: smartserve, POSTGRES_PASSWORD: smartserve, POSTGRES_DB: smartserve}
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -U smartserve" --health-interval 5s --health-retries 10
+    env:
+      PYTHONPATH: .:packages:apps/api:apps/worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run mypy packages modules apps/api apps/worker
+      - run: uv run pytest --cov=modules --cov=packages --cov-report=term
+      - run: uvx pip-audit || true   # dependency scan (report-only until triaged)
+  web:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: apps/web}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: pnpm, cache-dependency-path: apps/web/pnpm-lock.yaml}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint && pnpm typecheck && pnpm test && pnpm build

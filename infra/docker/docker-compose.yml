@@ -1,0 +1,16 @@
+# Local development stack. Credentials are dev-only placeholders.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: smartserve
+      POSTGRES_PASSWORD: smartserve
+      POSTGRES_DB: smartserve
+    ports: ["55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartserve"]
+      interval: 5s
+      retries: 10
+    volumes: [pgdata:/var/lib/postgresql/data]
+volumes:
+  pgdata:
