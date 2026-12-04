@@ -7,6 +7,7 @@ Customer: POST /api/v1/tables/qr/{qr_token}/sessions   (no auth; rate-limited)
 
 from __future__ import annotations
 
+import io
 import uuid
 from typing import Annotated
 
@@ -104,7 +105,10 @@ def qr_url(qr_token: str) -> str:
 
 def _qr_out(table: TableModel) -> QrOut:
     url = qr_url(table.qr_token)
-    svg = segno.make(url, error="m").svg_inline(scale=8, border=4)
+    buf = io.BytesIO()
+    # standalone SVG incl. xmlns so it also renders as an <img> data URL
+    segno.make(url, error="m").save(buf, kind="svg", xmldecl=False, scale=8, border=4)
+    svg = buf.getvalue().decode()
     return QrOut(
         table_id=table.id, table_label=table.label, url=url, svg=svg, qr_rotated_at=table.qr_rotated_at
     )

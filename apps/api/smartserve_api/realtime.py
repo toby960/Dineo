@@ -58,15 +58,15 @@ async def staff_stream(
 
 def customer_router() -> APIRouter:
     """Only mounted when the tables module is enabled."""
-    from modules.tables.public import TableSessionContext, require_table_session
+    from modules.tables.public import require_table_session
 
     customer = APIRouter(prefix="/api/v1", tags=["realtime"])
+    table_session = Depends(require_table_session())
 
+    # NB: with `from __future__ import annotations`, a type imported inside this function
+    # can't be resolved by FastAPI, so the dependency is declared without that annotation.
     @customer.get("/customer/realtime")
-    async def customer_stream(
-        request: Request,
-        session_ctx: Annotated[TableSessionContext, Depends(require_table_session())],
-    ) -> StreamingResponse:
+    async def customer_stream(request: Request, session_ctx: Any = table_session) -> StreamingResponse:
         sub = Subscriber(
             session_ctx.tenant_id,
             session_ctx.location_id,
