@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from shared_kernel.config import get_settings
@@ -162,6 +162,21 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
                 get_correlation_id(),
             ),
             status_code=422,
+        )
+
+    @app.exception_handler(OperationalError)
+    async def database_unavailable(_: Request, exc: OperationalError) -> JSONResponse:
+        # DB down / restarting / statement timeout: transient, the client may retry.
+        log.warning("database unavailable", extra={"ctx": {"error": type(exc.orig).__name__}})
+        return JSONResponse(
+            error_body(
+                "SERVICE_UNAVAILABLE",
+                "The service is temporarily unavailable, please retry",
+                [],
+                get_correlation_id(),
+            ),
+            status_code=503,
+            headers={"Retry-After": "5"},
         )
 
     @app.exception_handler(Exception)

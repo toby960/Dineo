@@ -45,6 +45,6 @@ class MembershipModel(TimestampMixin, Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("identity_users.id"), index=True)
     location_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("identity_locations.id"), nullable=True
+        Uuid, ForeignKey("identity_locations.id"), nullable=True, index=True
     )
     roles: Mapped[list[str]] = mapped_column(ARRAY(String(30)))

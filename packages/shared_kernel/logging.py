@@ -25,6 +25,14 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
         ),
         r"\1'" + REDACTED + "'",
     ),
+    # PostgreSQL echoes offending values even with hide_parameters, e.g.
+    # `DETAIL:  Key (email)=(a@b.c) already exists.` / `invalid input syntax for type uuid: "..."`
+    (re.compile(r"(Key \([^)]*\)=\()[^)]*(\))"), r"\1" + REDACTED + r"\2"),
+    (
+        re.compile(r"((?:invalid input (?:syntax|value) for [^:]+|value too long for [^:]+):\s*)\"[^\"]*\""),
+        r"\1\"" + REDACTED + '"',
+    ),
+    (re.compile(r"(Failing row contains \()[^\n]*(\))"), r"\1" + REDACTED + r"\2"),
     # argon2 hashes
     (re.compile(r"\$argon2(id|i|d)\$[^\s'\"]+"), REDACTED),
     # e-mail addresses: keep the domain for debugging, drop the mailbox

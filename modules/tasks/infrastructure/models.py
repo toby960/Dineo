@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, Uuid
+from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,7 +15,16 @@ from shared_kernel.ids import new_id
 
 class TaskModel(TenantScopedMixin, TimestampMixin, Base):
     __tablename__ = "tasks_tasks"
-    __table_args__ = (UniqueConstraint("tenant_id", "dedup_key"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "dedup_key"),
+        Index(
+            "ix_tasks_tasks_open",
+            "tenant_id",
+            "location_id",
+            "created_at",
+            postgresql_where=text("status IN ('OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS')"),
+        ),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     location_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     kind: Mapped[str] = mapped_column(String(30))

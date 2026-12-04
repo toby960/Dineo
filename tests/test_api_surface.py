@@ -63,3 +63,26 @@ def test_database_errors_reaching_the_boundary_are_not_500(app, client: TestClie
     assert "duplicate key" not in r.text
     r = client.get("/api/v1/__test/data")
     assert r.status_code == 422 and r.json()["error"]["code"] == "INVALID_DATA"
+
+    from sqlalchemy.exc import OperationalError
+
+    def boom_db_down() -> None:
+        raise OperationalError("select 1", {}, Exception("connection refused"))
+
+    app.router.add_api_route("/api/v1/__test/down", boom_db_down, methods=["GET"])
+    r = client.get("/api/v1/__test/down")
+    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    assert r.json()["error"]["code"] == "SERVICE_UNAVAILABLE" and "refused" not in r.text
+
+
+def test_postgres_error_details_are_redacted_in_logs() -> None:
+    from shared_kernel.logging import redact
+
+    out = redact(
+        'duplicate key value violates unique constraint "uq"\nDETAIL:  Key (email)=(jo@x.com) exists.'
+    )
+    assert "jo@" not in out and "Key (email)=([REDACTED])" in out
+    out = redact('invalid input syntax for type uuid: "secret-ish value"')
+    assert "secret-ish" not in out
+    out = redact("new row violates check constraint\nDETAIL:  Failing row contains (1, Jo Smith, 555).")
+    assert "Jo Smith" not in out

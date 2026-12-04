@@ -108,3 +108,31 @@ def test_every_module_migration_dir_is_a_branch() -> None:
     labels = {lbl for rev in script.walk_revisions() for lbl in (rev.branch_labels or ())}
     for m in ENABLED_MODULES:
         assert m in labels, f"module {m} has no migration branch labelled '{m}'"
+
+
+@pytest.mark.parametrize(
+    ("argv", "unsafe"),
+    [
+        (["downgrade", "menu@menu_0001"], False),
+        (["downgrade", "menu@base"], False),
+        (["downgrade", "--sql", "menu@base"], False),
+        (["upgrade", "heads"], False),
+        (["downgrade", "base"], True),
+        (["downgrade", "-1"], True),
+        (["downgrade", "menu@-1"], True),
+        (["downgrade", "menu_0001-1"], True),
+        (["downgrade", "menu_0001"], True),
+        (["downgrade"], True),
+    ],
+)
+def test_migrate_cli_refuses_downgrades_that_can_drop_every_module(argv: list[str], unsafe: bool) -> None:
+    from smartserve_api.migrate import unsafe_downgrade_target
+
+    assert (unsafe_downgrade_target(argv) is not None) is unsafe
+
+
+def test_migrate_cli_exits_before_touching_the_database() -> None:
+    from smartserve_api.migrate import main
+
+    with pytest.raises(SystemExit, match="Refusing"):
+        main(["downgrade", "-1"])

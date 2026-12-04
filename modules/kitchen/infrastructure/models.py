@@ -56,7 +56,25 @@ class KitchenOrderModel(TenantScopedMixin, TimestampMixin, Base):
 
 class TicketModel(TenantScopedMixin, TimestampMixin, Base):
     __tablename__ = "kitchen_tickets"
-    __table_args__ = (UniqueConstraint("order_id", "station_id"),)
+    __table_args__ = (
+        UniqueConstraint("order_id", "station_id"),
+        # KDS snapshot reads only live tickets; partial indexes stay small however long history gets
+        Index(
+            "ix_kitchen_tickets_active",
+            "tenant_id",
+            "location_id",
+            "priority",
+            "queued_at",
+            postgresql_where=text("status IN ('QUEUED', 'IN_PROGRESS', 'READY')"),
+        ),
+        Index(
+            "ix_kitchen_tickets_recent",
+            "tenant_id",
+            "location_id",
+            "updated_at",
+            postgresql_where=text("status IN ('BUMPED', 'VOID')"),
+        ),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     location_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     order_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)

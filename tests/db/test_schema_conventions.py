@@ -29,7 +29,7 @@ NULLABLE_TENANT_ID = {
     "payments_webhook_events": "provider event that could not be matched to a payment yet",
 }
 # FK columns allowed without a covering index (DB-S1: recommend an index).
-UNINDEXED_FK_KNOWN = {("identity_memberships", "location_id")}
+UNINDEXED_FK_KNOWN: set[tuple[str, str]] = set()
 
 DEDUP_COLUMN_NAMES = {"dedup_key", "idempotency_key", "provider_event_id", "qr_token"}
 

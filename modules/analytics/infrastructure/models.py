@@ -38,7 +38,10 @@ class OrderFact(Base):
 
 class OrderItemFact(Base):
     __tablename__ = "analytics_order_item_facts"
-    __table_args__ = (Index("ix_analytics_order_item_facts_order", "tenant_id", "order_id"),)
+    __table_args__ = (
+        Index("ix_analytics_order_item_facts_order", "tenant_id", "order_id"),
+        Index("ix_analytics_order_item_facts_location", "tenant_id", "location_id", "order_id"),
+    )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     order_item_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
