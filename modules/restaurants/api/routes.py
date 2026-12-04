@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Annotated
 
@@ -11,9 +12,26 @@ from modules.identity.public import StaffContext, StaffPrincipal, require_locati
 from modules.restaurants.application import services as svc
 from modules.restaurants.domain.settings import LocationSettingsData
 from shared_kernel.db import DbSession
+from shared_kernel.errors import ValidationFailed
 from shared_kernel.schemas import ApiModel, ApiResponse
 
 router = APIRouter(prefix="/api/v1", tags=["restaurants"])
+_IF_MATCH = re.compile(r'(?:W/)?"?([0-9]{1,9})"?')  # ASCII digits only; ETag quoting allowed
+
+
+def parse_if_match(value: str | None) -> int | None:
+    """`If-Match: 3` or `If-Match: "3"` -> 3. Absent -> None (no concurrency check).
+
+    Malformed values are rejected rather than ignored: silently dropping the precondition
+    would turn a guarded update into a blind overwrite. (`str.isdigit` + `int` is not safe:
+    it accepts characters such as '²' that `int` rejects, causing a 500.)
+    """
+    if value is None or not value.strip():
+        return None
+    m = _IF_MATCH.fullmatch(value.strip())
+    if not m:
+        raise ValidationFailed("If-Match must be a settings version number", code="INVALID_IF_MATCH")
+    return int(m.group(1))
 
 
 class SettingsOut(ApiResponse):
@@ -26,7 +44,7 @@ class ProfileIn(ApiModel):
     display_name: str = Field(min_length=1, max_length=200)
     description: str = Field("", max_length=2000)
     contact_phone: str = Field("", max_length=40)
-    contact_email: str = Field("", max_length=320)
+    contact_email: str = Field("", max_length=320, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class ProfileOut(ApiResponse):
@@ -54,7 +72,7 @@ def write_settings(
     db: DbSession,
     if_match: Annotated[str | None, Header()] = None,
 ) -> SettingsOut:
-    expected = int(if_match) if if_match and if_match.isdigit() else None
+    expected = parse_if_match(if_match)
     s = svc.put_settings(db, ctx.tenant_id, ctx.location_id, body, ctx.actor, expected)
     return SettingsOut(location_id=s.location_id, version=s.version, settings=s.data)
 

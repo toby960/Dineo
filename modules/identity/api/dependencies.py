@@ -21,7 +21,7 @@ from shared_kernel.tokens import sign_token, verify_token
 STAFF_COOKIE = "ss_staff"
 CSRF_COOKIE = "ss_csrf"
 CSRF_HEADER = "x-csrf-token"
-_TOKEN_KIND = "staff"  # noqa: S105 - token type label, not a secret
+_TOKEN_KIND = "staff"  # noqa: S105  # nosec B105 - token type label, not a secret
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -62,6 +62,14 @@ def clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(CSRF_COOKIE, path="/")
 
 
+def csrf_matches(sent: str, expected: str) -> bool:
+    """Constant-time double-submit check. Compares UTF-8 bytes because `hmac.compare_digest`
+    raises TypeError for non-ASCII str (an attacker-controlled header would cause a 500)."""
+    if not expected or not sent:
+        return False
+    return hmac.compare_digest(sent.encode("utf-8"), expected.encode("utf-8"))
+
+
 def _extract_token(request: Request) -> str | None:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
@@ -71,7 +79,7 @@ def _extract_token(request: Request) -> str | None:
         if request.method in _UNSAFE:
             sent = request.headers.get(CSRF_HEADER, "")
             expected = request.cookies.get(CSRF_COOKIE, "")
-            if not expected or not hmac.compare_digest(sent, expected):
+            if not csrf_matches(sent, expected):
                 raise Forbidden("CSRF token missing or invalid", code="CSRF_FAILED")
         return cookie
     return None

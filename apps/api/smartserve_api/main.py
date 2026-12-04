@@ -29,6 +29,9 @@ from smartserve_api.realtime import router as realtime_router
 
 log = get_logger("smartserve.api")
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+_DOCS_PATHS = ("/api/docs", "/api/v1/openapi.json")
+# JSON API responses never need to load sub-resources or be framed.
+_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 
 def create_app(modules: list[str] | None = None) -> FastAPI:
@@ -60,12 +63,17 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
         if thread:
             thread.join(timeout=5)
 
+    # Interactive docs and the schema are development aids; production does not publish them.
     app = FastAPI(
         title="SmartServe AI API",
         version="0.1.0",
-        openapi_url="/api/v1/openapi.json",
-        docs_url="/api/docs",
+        openapi_url=None if settings.is_production else "/api/v1/openapi.json",
+        docs_url=None if settings.is_production else "/api/docs",
+        redoc_url=None,
         lifespan=lifespan,
+        # Uvicorn has no request-body limit; without one a client can make the API buffer an
+        # arbitrarily large body. Enforced on declared and streamed (chunked) bodies -> 413.
+        max_body_size=settings.max_request_body_bytes,
     )
     app.state.registry = registry
     app.state.dispatcher = dispatcher
@@ -86,6 +94,13 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("Cache-Control", "no-store")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if not request.url.path.startswith(_DOCS_PATHS):  # Swagger UI needs scripts/styles
+            response.headers.setdefault("Content-Security-Policy", _API_CSP)
+        if settings.cookie_secure:  # TLS deployment
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         if settings.event_dispatch == "inline" and request.method in _UNSAFE:
             try:
                 await run_in_threadpool(dispatcher.dispatch_pending)
@@ -112,9 +127,12 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 401: "UNAUTHENTICATED"}.get(
-            exc.status_code, "HTTP_ERROR"
-        )
+        code = {
+            404: "NOT_FOUND",
+            405: "METHOD_NOT_ALLOWED",
+            401: "UNAUTHENTICATED",
+            413: "PAYLOAD_TOO_LARGE",
+        }.get(exc.status_code, "HTTP_ERROR")
         return JSONResponse(
             error_body(code, str(exc.detail), [], get_correlation_id()),
             status_code=exc.status_code,

@@ -31,10 +31,26 @@ from modules.identity.application.services import StaffPrincipal
 from modules.identity.domain.policies import Membership
 from modules.identity.infrastructure.models import UserModel
 from shared_kernel.db import DbSession
+from shared_kernel.errors import Unauthenticated
 from shared_kernel.ratelimit import limiter
 
 router = APIRouter(prefix="/api/v1", tags=["identity"])
+# All attempts per client IP + account (burst control).
 _login_limiter = limiter(10, 60)
+# FAILED attempts per account from any IP (slow distributed guessing). Only failures count,
+# and the key is the submitted email whether or not it exists, so this neither blocks normal
+# use nor reveals which emails are registered.
+_login_failures_per_account = limiter(20, 15 * 60)
+# Failed current-password checks per user (stolen session cannot brute-force the password).
+_password_change_failures = limiter(5, 15 * 60)
+
+
+def _normalise_email(email: str) -> str:
+    """Same normalisation as `authenticate`, so limiter keys cannot be varied by
+    whitespace or case to bypass rate limiting."""
+    return email.strip().lower()
+
+
 Authenticated = Annotated[StaffPrincipal, Depends(require_staff())]
 UserAdmin = Annotated[StaffPrincipal, Depends(require_staff(Permission.USERS_MANAGE))]
 
@@ -68,8 +84,14 @@ def _user_out(u: UserModel, memberships: tuple[Membership, ...]) -> UserOut:
 @router.post("/auth/login", response_model=LoginOut)
 def login(body: LoginRequest, request: Request, response: Response, db: DbSession) -> LoginOut:
     client = request.client.host if request.client else "unknown"
-    _login_limiter.hit(f"{client}:{body.email.lower()}")
-    user = svc.authenticate(db, body.email, body.password)
+    email = _normalise_email(body.email)
+    _login_limiter.hit(f"{client}:{email}")
+    _login_failures_per_account.check(email)
+    try:
+        user = svc.authenticate(db, email, body.password)
+    except Unauthenticated:
+        _login_failures_per_account.record(email)
+        raise
     token = issue_staff_token(user.id, user.tenant_id, user.token_version)
     csrf = set_auth_cookies(response, token)
     principal = svc.load_principal(db, user.id, user.token_version)
@@ -102,7 +124,13 @@ def me(request: Request, db: DbSession) -> MeOut:
 def change_password(
     body: PasswordChange, principal: Authenticated, response: Response, db: DbSession
 ) -> LoginOut:
-    user = svc.change_own_password(db, principal, body.current_password, body.new_password)
+    key = str(principal.user_id)
+    _password_change_failures.check(key)
+    try:
+        user = svc.change_own_password(db, principal, body.current_password, body.new_password)
+    except Unauthenticated:
+        _password_change_failures.record(key)
+        raise
     token = issue_staff_token(user.id, user.tenant_id, user.token_version)
     csrf = set_auth_cookies(response, token)
     return LoginOut(user=_me(principal), access_token=token, csrf_token=csrf)

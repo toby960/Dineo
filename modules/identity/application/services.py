@@ -17,6 +17,7 @@ from modules.identity.infrastructure.models import (
 from modules.identity.security import (
     MIN_PASSWORD_LENGTH,
     hash_password,
+    is_common_password,
     needs_rehash,
     verify_password,
 )
@@ -45,11 +46,18 @@ class StaffPrincipal:
         return Actor(type="staff", id=str(self.user_id))
 
 
-def _check_password_policy(password: str) -> None:
+def _check_password_policy(password: str, email: str | None = None) -> None:
+    """NIST SP 800-63B style: length, not a known-common password, not the account email."""
     if len(password) < MIN_PASSWORD_LENGTH:
         raise ValidationFailed(
             f"Password must be at least {MIN_PASSWORD_LENGTH} characters", code="WEAK_PASSWORD"
         )
+    if len(set(password)) < 4 or is_common_password(password):
+        raise ValidationFailed("Password is too common or easy to guess", code="WEAK_PASSWORD")
+    if email:
+        lowered = password.strip().lower()
+        if lowered in {email.strip().lower(), email.strip().lower().split("@", 1)[0]}:
+            raise ValidationFailed("Password must not be your email address", code="WEAK_PASSWORD")
 
 
 def _memberships(session: Session, user_id: uuid.UUID) -> tuple[Membership, ...]:
@@ -79,10 +87,15 @@ def authenticate(session: Session, email: str, password: str) -> UserModel:
     return user
 
 
-def revoke_sessions(session: Session, principal: StaffPrincipal) -> None:
+def _own_user(session: Session, principal: StaffPrincipal) -> UserModel:
     user = session.get(UserModel, principal.user_id)
-    assert user is not None
-    user.token_version += 1
+    if user is None:  # deleted between authentication and this call
+        raise Unauthenticated("Session is no longer valid", code="SESSION_REVOKED")
+    return user
+
+
+def revoke_sessions(session: Session, principal: StaffPrincipal) -> None:
+    _own_user(session, principal).token_version += 1
 
 
 # ------------------------------------------------------------------ tenancy / onboarding
@@ -102,7 +115,7 @@ def create_tenant(
     admin_password: str,
     admin_name: str,
 ) -> CreatedTenant:
-    _check_password_policy(admin_password)
+    _check_password_policy(admin_password, admin_email)
     email = admin_email.strip().lower()
     if session.execute(select(UserModel.id).where(UserModel.email == email)).first():
         raise Conflict("A user with this email already exists", code="EMAIL_TAKEN")
@@ -202,7 +215,7 @@ def create_user(
     password: str,
     memberships: list[MembershipInput],
 ) -> UserModel:
-    _check_password_policy(password)
+    _check_password_policy(password, email)
     _validate_memberships(session, principal, memberships)
     email = email.strip().lower()
     if session.execute(select(UserModel.id).where(UserModel.email == email)).first():
@@ -268,6 +281,15 @@ def user_memberships(session: Session, user_id: uuid.UUID) -> tuple[Membership, 
     return _memberships(session, user_id)
 
 
+def _ensure_can_manage(session: Session, principal: StaffPrincipal, target: UserModel) -> None:
+    """A user may only be changed by someone who could grant ALL of that user's current roles
+    at their current scopes. Stops e.g. a manager from resetting an admin's password (account
+    takeover), demoting or deactivating an admin."""
+    for m in _memberships(session, target.id):
+        if not can_grant_roles(list(principal.memberships), list(m.roles), m.location_id):
+            raise Forbidden("You cannot manage a user with higher privileges", code="FORBIDDEN")
+
+
 def update_user(
     session: Session,
     principal: StaffPrincipal,
@@ -278,6 +300,7 @@ def update_user(
     memberships: list[MembershipInput] | None = None,
 ) -> UserModel:
     user = get_user(session, principal, user_id)
+    _ensure_can_manage(session, principal, user)
     changes: dict[str, object] = {}
     if display_name is not None:
         user.display_name = display_name
@@ -334,8 +357,13 @@ def update_user(
 def reset_password(
     session: Session, principal: StaffPrincipal, user_id: uuid.UUID, new_password: str
 ) -> None:
-    _check_password_policy(new_password)
     user = get_user(session, principal, user_id)
+    if user.id == principal.user_id:
+        raise ValidationFailed(
+            "Use the change-password endpoint for your own password", code="SELF_RESET_NOT_ALLOWED"
+        )
+    _ensure_can_manage(session, principal, user)
+    _check_password_policy(new_password, user.email)
     user.password_hash = hash_password(new_password)
     user.must_change_password = True
     user.token_version += 1
@@ -353,11 +381,12 @@ def reset_password(
 def change_own_password(
     session: Session, principal: StaffPrincipal, current: str, new_password: str
 ) -> UserModel:
-    user = session.get(UserModel, principal.user_id)
-    assert user is not None
+    user = _own_user(session, principal)
     if not verify_password(user.password_hash, current):
         raise Unauthenticated("Current password is incorrect", code="INVALID_CREDENTIALS")
-    _check_password_policy(new_password)
+    _check_password_policy(new_password, user.email)
+    if verify_password(user.password_hash, new_password):
+        raise ValidationFailed("New password must differ from the current one", code="WEAK_PASSWORD")
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
     user.token_version += 1
