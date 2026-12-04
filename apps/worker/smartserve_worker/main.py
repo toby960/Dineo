@@ -7,6 +7,7 @@ the API's SSE clients fall back to their periodic snapshot refresh (documented l
 
 from __future__ import annotations
 
+import os
 import signal
 import time
 
@@ -18,6 +19,16 @@ from shared_kernel.logging import configure_logging, get_logger
 from smartserve_api.modules import build_registry
 
 log = get_logger("smartserve.worker")
+
+
+# The worker needs at most 3 connections (outbox batch + consumer work + failure record),
+# so it must not reserve the API-sized pool. Explicit environment values still win.
+os.environ.setdefault("SMARTSERVE_DB_POOL_SIZE", "3")
+os.environ.setdefault("SMARTSERVE_DB_MAX_OVERFLOW", "2")
+os.environ.setdefault("SMARTSERVE_DB_APPLICATION_NAME", "smartserve-worker")
+
+IDLE_SLEEP_S = 0.5
+MAX_ERROR_SLEEP_S = 10.0
 
 
 def main() -> None:
@@ -35,15 +46,23 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     log.info("worker started", extra={"ctx": {"modules": registry.modules}})
+    errors = 0
     while running:
         try:
             n = dispatcher.dispatch_pending()
             jobs.run_due()
+            errors = 0
         except Exception:
-            log.exception("worker iteration failed")
+            # e.g. database restart: back off instead of spinning; pool_pre_ping replaces
+            # dead connections once the database is back
+            errors += 1
+            log.exception("worker iteration failed", extra={"ctx": {"consecutive_errors": errors}})
             n = 0
         if n == 0:
-            time.sleep(0.5)
+            delay = IDLE_SLEEP_S if errors == 0 else min(IDLE_SLEEP_S * 2**errors, MAX_ERROR_SLEEP_S)
+            deadline = time.monotonic() + delay
+            while running and time.monotonic() < deadline:  # stay responsive to SIGTERM
+                time.sleep(0.1)
     log.info("worker stopped")
 
 

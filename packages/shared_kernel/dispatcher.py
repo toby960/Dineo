@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from sqlalchemy import DateTime, Integer, String, Text, Uuid, select
+from sqlalchemy import DateTime, Index, Integer, String, Text, Uuid, delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
@@ -41,6 +41,15 @@ class DeliveryFailure(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     dead_lettered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    __table_args__ = (
+        # the dispatcher's poll query looks up live (not dead-lettered) failures by event_id
+        Index(
+            "ix_platform_delivery_failures_live",
+            "event_id",
+            postgresql_where=dead_lettered_at.is_(None),
+        ),
+    )
+
 
 EventSink = Callable[[EventEnvelope], None]
 
@@ -68,29 +77,58 @@ class Dispatcher:
         """Deliver undispatched outbox events. Returns number of events completed."""
         total = 0
         for _ in range(max_rounds):
-            done = self._dispatch_batch(batch_size)
+            done, fetched = self._dispatch_batch(batch_size)
             total += done
-            if done == 0:
+            # Keep going until a poll finds nothing: consumers may have emitted follow-up
+            # events, and events that just failed are backing off and excluded from the next
+            # poll, so every round makes progress and newer events are never stuck behind them.
+            if fetched == 0:
                 break
         return total
 
-    def _dispatch_batch(self, batch_size: int) -> int:
+    def _dispatch_batch(self, batch_size: int) -> tuple[int, int]:
+        """Deliver one batch. Returns (events completed, events fetched)."""
         completed = 0
-        with self._factory()() as outer:
+        factory = self._factory()
+        with factory() as outer, factory() as work:
+            # Skip events whose failed consumer is still backing off, so a batch full of
+            # retrying events can never stall newer events behind it (head-of-line blocking).
+            backing_off = (
+                select(DeliveryFailure.event_id)
+                .where(
+                    DeliveryFailure.event_id == OutboxRecord.event_id,
+                    DeliveryFailure.dead_lettered_at.is_(None),
+                    DeliveryFailure.next_attempt_at > utcnow(),
+                )
+                .exists()
+            )
             rows = (
                 outer.execute(
                     select(OutboxRecord)
-                    .where(OutboxRecord.dispatched_at.is_(None))
+                    .where(OutboxRecord.dispatched_at.is_(None), ~backing_off)
                     .order_by(OutboxRecord.seq)
                     .limit(batch_size)
-                    .with_for_update(skip_locked=True)
+                    .with_for_update(skip_locked=True, of=OutboxRecord)
                 )
                 .scalars()
                 .all()
             )
+            if not rows:
+                return 0, 0
+            failures: dict[tuple[str, uuid.UUID], tuple[datetime | None, datetime]] = {
+                (c, e): (dead, nxt)
+                for c, e, dead, nxt in outer.execute(
+                    select(
+                        DeliveryFailure.consumer,
+                        DeliveryFailure.event_id,
+                        DeliveryFailure.dead_lettered_at,
+                        DeliveryFailure.next_attempt_at,
+                    ).where(DeliveryFailure.event_id.in_([r.event_id for r in rows]))
+                )
+            }
             for row in rows:
                 envelope = EventEnvelope.model_validate(row.envelope)
-                settled, dead = self._deliver(envelope)
+                settled, dead = self._deliver(envelope, work, failures)
                 if dead:
                     row.has_dead_letters = True
                 if settled:
@@ -103,9 +141,14 @@ class Dispatcher:
                             log.exception("event sink failed")
                 row.attempts += 1
             outer.commit()
-        return completed
+        return completed, len(rows)
 
-    def _deliver(self, envelope: EventEnvelope) -> tuple[bool, bool]:
+    def _deliver(
+        self,
+        envelope: EventEnvelope,
+        work: Session,
+        failures: dict[tuple[str, uuid.UUID], tuple[datetime | None, datetime]],
+    ) -> tuple[bool, bool]:
         """Run every consumer once. Returns (all settled, any dead-lettered)."""
         all_settled = True
         any_dead = False
@@ -113,7 +156,9 @@ class Dispatcher:
         set_causation_id(str(envelope.event_id))
         try:
             for sub in self.registry.consumers_for(envelope.event_type):
-                outcome = self._deliver_one(sub.consumer, sub.handler, envelope)
+                outcome = self._deliver_one(
+                    sub.consumer, sub.handler, envelope, work, failures.get((sub.consumer, envelope.event_id))
+                )
                 if outcome == "pending":
                     all_settled = False
                 elif outcome == "dead":
@@ -128,33 +173,38 @@ class Dispatcher:
         consumer: str,
         handler: Callable[[Session, EventEnvelope], None],
         envelope: EventEnvelope,
+        s: Session,
+        failure: tuple[datetime | None, datetime] | None,
     ) -> str:
-        """Returns "done", "pending" (will retry) or "dead" (dead-lettered)."""
-        factory = self._factory()
-        with factory() as s:
-            failure = s.get(DeliveryFailure, (consumer, envelope.event_id))
-            if failure is not None:
-                if failure.dead_lettered_at is not None:
-                    return "dead"
-                if failure.next_attempt_at > utcnow():
-                    return "pending"
-        with factory() as s:
-            try:
-                inserted = s.execute(
-                    pg_insert(InboxRecord)
-                    .values(consumer=consumer, event_id=envelope.event_id, processed_at=utcnow())
-                    .on_conflict_do_nothing()
-                    .returning(InboxRecord.event_id)
-                ).first()
-                if inserted is None:
-                    s.rollback()
-                    return "done"  # duplicate delivery: already processed
-                handler(s, envelope)
-                s.commit()
-                return "done"
-            except Exception as exc:
+        """Returns "done", "pending" (will retry) or "dead" (dead-lettered).
+
+        Each consumer runs in its own transaction on the batch's work session; the identity
+        map is cleared afterwards so no consumer ever sees objects cached by another.
+        """
+        if failure is not None:
+            dead_at, next_at = failure
+            if dead_at is not None:
+                return "dead"
+            if next_at > utcnow():
+                return "pending"
+        try:
+            inserted = s.execute(
+                pg_insert(InboxRecord)
+                .values(consumer=consumer, event_id=envelope.event_id, processed_at=utcnow())
+                .on_conflict_do_nothing()
+                .returning(InboxRecord.event_id)
+            ).first()
+            if inserted is None:
                 s.rollback()
-                return "dead" if self._record_failure(consumer, envelope, exc) else "pending"
+                return "done"  # duplicate delivery: already processed
+            handler(s, envelope)
+            s.commit()
+            return "done"
+        except Exception as exc:
+            s.rollback()
+            return "dead" if self._record_failure(consumer, envelope, exc) else "pending"
+        finally:
+            s.expunge_all()
 
     def _record_failure(self, consumer: str, envelope: EventEnvelope, exc: Exception) -> bool:
         """Persist the failure. Returns True if the delivery is now dead-lettered."""
@@ -185,3 +235,59 @@ class Dispatcher:
             dead = failure.dead_lettered_at is not None
             s.commit()
             return dead
+
+
+def purge_delivered(
+    session: Session,
+    *,
+    outbox_retention: timedelta = timedelta(days=14),
+    idempotency_retention: timedelta = timedelta(days=7),
+    batch: int = 5000,
+) -> dict[str, int]:
+    """Retention for platform plumbing tables (envelopes can contain personal data).
+
+    Deletes fully delivered outbox rows (never ones with dead letters), their inbox rows,
+    and expired idempotency keys, older than the retention windows. An inbox row is only
+    needed while its outbox row could still be re-delivered, so both go together.
+    Bounded per call; runs as a periodic job (shared_kernel.jobs).
+    """
+    now = utcnow()
+    cutoff = now - outbox_retention
+    victims = (
+        select(OutboxRecord.seq)
+        .where(
+            OutboxRecord.dispatched_at.is_not(None),
+            OutboxRecord.dispatched_at < cutoff,
+            OutboxRecord.has_dead_letters.is_(False),
+        )
+        .order_by(OutboxRecord.seq)
+        .limit(batch)
+    )
+    removed = (
+        session.execute(
+            delete(OutboxRecord).where(OutboxRecord.seq.in_(victims)).returning(OutboxRecord.event_id)
+        )
+        .scalars()
+        .all()
+    )
+    inbox = 0
+    if removed:
+        inbox = len(
+            session.execute(
+                delete(InboxRecord).where(InboxRecord.event_id.in_(removed)).returning(InboxRecord.event_id)
+            ).all()
+        )
+    from shared_kernel.idempotency import IdempotencyRecord  # platform table, same retention job
+
+    keys = session.execute(
+        delete(IdempotencyRecord)
+        .where(
+            IdempotencyRecord.id.in_(
+                select(IdempotencyRecord.id)
+                .where(IdempotencyRecord.created_at < now - idempotency_retention)
+                .limit(batch)
+            )
+        )
+        .returning(IdempotencyRecord.id)
+    ).all()
+    return {"outbox": len(removed), "inbox": inbox, "idempotency_keys": len(keys)}
