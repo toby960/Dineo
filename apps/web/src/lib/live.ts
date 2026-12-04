@@ -1,0 +1,99 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+/**
+ * Loads an authoritative REST snapshot and re-fetches it when the server sends an SSE
+ * "change" hint, on reconnect, when the tab becomes visible, and on a slow fallback timer.
+ * SSE messages are hints only — state always comes from the snapshot (KDS resync rule).
+ */
+export function useLiveQuery<T>(
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  opts: { sseUrl?: string | null; fallbackMs?: number; enabled?: boolean; filter?: (hint: Hint) => boolean } = {},
+) {
+  const { sseUrl, fallbackMs = 20000, enabled = true } = opts;
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
+  const [connected, setConnected] = useState(false);
+  const fetcherRef = useRef(fetcher);
+  const filterRef = useRef(opts.filter);
+  const abortRef = useRef<AbortController | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    fetcherRef.current = fetcher;
+    filterRef.current = opts.filter;
+  });
+
+  const refresh = useCallback(async () => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    try {
+      const result = await fetcherRef.current(ctrl.signal);
+      if (!ctrl.signal.aborted) {
+        setData(result);
+        setError(null);
+      }
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") setError(e);
+    } finally {
+      if (!ctrl.signal.aborted) setLoading(false);
+    }
+  }, []);
+
+  const schedule = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void refresh(), 150); // coalesce bursts of hints
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    void refresh();
+    const interval = setInterval(() => void refresh(), fallbackMs);
+    const onVisible = () => document.visibilityState === "visible" && void refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      abortRef.current?.abort();
+    };
+  }, [enabled, fallbackMs, refresh]);
+
+  useEffect(() => {
+    if (!enabled || !sseUrl || typeof EventSource === "undefined") return;
+    const es = new EventSource(sseUrl, { withCredentials: true });
+    es.addEventListener("hello", () => {
+      setConnected(true);
+      schedule(); // resync after (re)connect
+    });
+    es.addEventListener("change", (ev) => {
+      try {
+        const hint = JSON.parse((ev as MessageEvent).data) as Hint;
+        if (!filterRef.current || filterRef.current(hint)) schedule();
+      } catch {
+        schedule();
+      }
+    });
+    es.onerror = () => setConnected(false); // EventSource reconnects automatically
+    return () => es.close();
+  }, [enabled, sseUrl, schedule]);
+
+  return { data, error, loading, connected, refresh, setData };
+}
+
+export interface Hint {
+  event_type: string;
+  aggregate_id: string;
+  occurred_at: string;
+  order_id?: string;
+  table_id?: string;
+  table_session_id?: string;
+  ticket_id?: string;
+  station_id?: string;
+  bill_id?: string;
+  task_id?: string;
+  status?: string;
+  kind?: string;
+}
