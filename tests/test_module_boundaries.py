@@ -58,6 +58,7 @@ def test_modules_own_prefixed_tables() -> None:
     from smartserve_api.modules import ENABLED_MODULES, import_all_models
 
     import_all_models(ENABLED_MODULES)
+    module_dirs = {p.name for p in (ROOT / "modules").iterdir() if p.is_dir()}
     for table in Base.metadata.tables.values():
         prefix = table.name.split("_", 1)[0]
-        assert prefix in set(ENABLED_MODULES) | {"platform"}, table.name
+        assert prefix in module_dirs | {"platform"}, table.name

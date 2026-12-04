@@ -21,7 +21,16 @@ def test_migrated_schema_matches_models(database_url: str) -> None:
                 return name.split("_", 1)[0] in prefixes
             return True
 
-        ctx = MigrationContext.configure(conn, opts={"compare_type": True, "include_name": include_name})
+        def include_object(obj: object, name: str | None, type_: str, *_: object) -> bool:
+            # ignore models of disabled modules that happen to be imported in this process
+            table = obj if type_ == "table" else getattr(obj, "table", None)
+            tname = getattr(table, "name", None) or name or ""
+            return tname.split("_", 1)[0] in prefixes
+
+        ctx = MigrationContext.configure(
+            conn,
+            opts={"compare_type": True, "include_name": include_name, "include_object": include_object},
+        )
         diff = compare_metadata(ctx, Base.metadata)
     engine.dispose()
     assert diff == [], f"Schema drift between migrations and models: {diff}"
