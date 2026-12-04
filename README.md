@@ -13,10 +13,23 @@ cp .env.example .env
 make db-up          # Postgres 16 on localhost:55432
 make install
 make migrate
-make seed           # demo restaurant, staff users, menu, tables (prints logins + QR URLs)
-make api            # http://localhost:8000/api/docs
-make web            # http://localhost:3000
+make api            # http://localhost:8000/api/docs   (terminal 1)
+make web            # http://localhost:3000             (terminal 2)
+make seed           # needs the API: demo restaurant, staff, menu, tables T1–T8 (prints QR URLs)
 ```
+
+Demo logins (local only, synthetic data), at http://localhost:3000/login:
+
+| Role | Email | Password |
+|---|---|---|
+| admin | admin@demo-bistro.example | DemoAdmin#2026 |
+| manager | manager@demo-bistro.example | DemoManager#2026 |
+| kitchen | kitchen@demo-bistro.example | DemoKitchen#2026 |
+| server | server@demo-bistro.example | DemoServer#2026 |
+| cashier | cashier@demo-bistro.example | DemoCashier#2026 |
+
+Guests open a table by visiting a printed QR URL (`/t/<token>`). Payments use the
+built-in fake provider (`/fake-pay/<ref>`); no real cards are involved.
 
 ## Quality gates
 

@@ -94,7 +94,18 @@ forecasting/anomaly/audit. Module folders are reserved but not created.
 | 2 Wave 1: menu, tables, kitchen, tasks, payments, notifications, analytics | done, verified by lead |
 | 2 Wave 2: ordering, billing | done, verified by lead |
 | 3 Integration: all modules enabled; backend E2E journey (§12.5 steps 1–13) and resilience / tenant-isolation tests (§12.6) | done — `tests/e2e` |
-| 4 Frontend (`apps/web`) + Playwright | in progress |
+| 4 Frontend (`apps/web`): guest, kitchen, staff, admin; Playwright journey | done — verified on a fresh stack |
 | 5 Hardening (load-test harness, security review, backups) | not started |
 
-Backend suite: 386 tests green (ruff, ruff format, mypy strict-ish clean).
+Backend suite: 388 tests green (ruff, ruff format, mypy clean). Web: eslint + tsc clean,
+vitest 26/26, production build OK, Playwright 2/2 (full journey + unknown QR) against a real API.
+
+## Known gaps / backlog (before pilot)
+
+- Allergen/dietary code list is duplicated in the web app (`lib/menu-codes.ts`); expose an endpoint.
+- Tasks show user IDs, not staff names (needs an identity name-lookup read model).
+- Login does not redirect by role (kitchen users land on the staff home).
+- `payment_timing = before_preparation` is not supported yet; only pay-after-dining.
+- Rate limiter and SSE broker are in-process: single API instance only until moved to Redis.
+- No idle table-session expiry job; no menu availability schedules.
+- No load-test harness yet (Phase 5); no capacity claims are made.

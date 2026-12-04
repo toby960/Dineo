@@ -16,8 +16,8 @@ api:
 	$(UV) uvicorn smartserve_api.main:create_app --factory --reload --port 8000
 worker:
 	$(UV) python -m smartserve_worker.main
-seed:
-	$(UV) python scripts/seed_demo.py
+seed:            ## needs the API running; reads SMARTSERVE_BOOTSTRAP_TOKEN from .env
+	set -a; [ -f .env ] && . ./.env; set +a; $(UV) python scripts/seed_demo.py
 test:
 	$(UV) pytest
 test-module:      ## make test-module M=menu
