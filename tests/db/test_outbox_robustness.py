@@ -301,6 +301,31 @@ def test_retrying_events_do_not_block_newer_events(platform_factory: Factory) ->
     assert delivered == good
 
 
+def test_successful_retry_clears_its_failure_record(platform_factory: Factory) -> None:
+    """LT-6: once a retry succeeds the failure row is removed, so "retrying" counts stay true."""
+    calls: list[uuid.UUID] = []
+
+    def flaky(_s: Session, e: EventEnvelope) -> None:
+        calls.append(e.event_id)
+        if len(calls) == 1:
+            raise RuntimeError("transient")
+
+    reg = ModuleRegistry()
+    reg.subscribe("qa.flaky.v1", "qa.flaky", flaky)
+    d = Dispatcher(reg, platform_factory, max_attempts=5)
+    (event_id,) = _emit_many(platform_factory, "qa.flaky.v1", 1)
+    d.dispatch_pending()
+    with platform_factory()() as s:
+        assert s.get(DeliveryFailure, ("qa.flaky", event_id)) is not None
+        s.execute(update(DeliveryFailure).values(next_attempt_at=utcnow() - timedelta(seconds=1)))
+        s.commit()
+    d.dispatch_pending()
+    with platform_factory()() as s:
+        assert s.get(DeliveryFailure, ("qa.flaky", event_id)) is None
+        assert s.get(InboxRecord, ("qa.flaky", event_id)) is not None
+    assert calls == [event_id, event_id]
+
+
 # -- throughput ------------------------------------------------------------------------------
 
 
@@ -383,7 +408,7 @@ def test_sessions_get_statement_lock_and_idle_timeouts(
             assert time.perf_counter() - start < 2
     finally:
         engine.dispose()
-    assert engine.pool.size() == int(os.environ.get("SMARTSERVE_DB_POOL_SIZE", "10"))  # type: ignore[attr-defined]
+    assert engine.pool.size() == int(os.environ.get("SMARTSERVE_DB_POOL_SIZE", "20"))  # type: ignore[attr-defined]
 
 
 # -- retention -------------------------------------------------------------------------------

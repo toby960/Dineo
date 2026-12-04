@@ -86,3 +86,51 @@ def test_postgres_error_details_are_redacted_in_logs() -> None:
     assert "secret-ish" not in out
     out = redact("new row violates check constraint\nDETAIL:  Failing row contains (1, Jo Smith, 555).")
     assert "Jo Smith" not in out
+
+
+def test_admission_control_queues_then_sheds_with_503(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LT-1: requests beyond the in-flight limit wait for a slot, then get 503 instead of
+    starving the DB pool; SSE streams and liveness bypass the limit."""
+    import asyncio
+
+    import httpx
+
+    from shared_kernel.config import get_settings
+    from smartserve_api.main import create_app
+
+    monkeypatch.setenv("SMARTSERVE_MAX_INFLIGHT_REQUESTS", "1")
+    monkeypatch.setenv("SMARTSERVE_ADMISSION_TIMEOUT_S", "0.2")
+    get_settings.cache_clear()
+    try:
+        app = create_app()
+        assert app.state.admission_limit == 1
+
+        async def slow() -> dict[str, str]:
+            await asyncio.sleep(0.6)
+            return {"ok": "yes"}
+
+        app.router.add_api_route("/api/v1/__test/slow", slow, methods=["GET"])
+
+        async def run() -> list[httpx.Response]:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+                first = asyncio.create_task(c.get("/api/v1/__test/slow"))
+                await asyncio.sleep(0.05)
+                shed, live = await asyncio.gather(c.get("/api/v1/__test/slow"), c.get("/api/health/live"))
+                return [await first, shed, live]
+
+        first, shed, live = asyncio.run(run())
+        assert first.status_code == 200
+        assert shed.status_code == 503 and shed.json()["error"]["code"] == "SERVER_BUSY"
+        assert shed.headers["retry-after"] == "2" and "x-correlation-id" in shed.headers
+        assert live.status_code == 200
+    finally:
+        get_settings.cache_clear()
+
+
+def test_default_admission_limit_leaves_pool_headroom() -> None:
+    from shared_kernel.db import default_max_inflight, pool_capacity
+
+    assert 4 <= default_max_inflight() < pool_capacity()

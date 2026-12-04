@@ -53,7 +53,7 @@ def engine_options() -> dict[str, Any]:
     """Pool and server-side guard rails for application connections (not migrations).
 
     Tunable with environment variables (docs/operations/RUNBOOK.md, "Database connections"):
-    - SMARTSERVE_DB_POOL_SIZE (10) + SMARTSERVE_DB_MAX_OVERFLOW (10) connections per process.
+    - SMARTSERVE_DB_POOL_SIZE (20) + SMARTSERVE_DB_MAX_OVERFLOW (10) connections per process.
     - SMARTSERVE_DB_POOL_TIMEOUT_S (10): wait for a free pooled connection, then fail fast.
     - SMARTSERVE_DB_POOL_RECYCLE_S (1800): replace connections older than this.
     - SMARTSERVE_DB_CONNECT_TIMEOUT_S (5): TCP/connect timeout to PostgreSQL.
@@ -70,7 +70,7 @@ def engine_options() -> dict[str, Any]:
         # keep bound parameters (emails, names, password hashes) out of exception text/logs
         "hide_parameters": True,
         "pool_pre_ping": True,
-        "pool_size": _env_int("SMARTSERVE_DB_POOL_SIZE", 10),
+        "pool_size": _env_int("SMARTSERVE_DB_POOL_SIZE", 20),
         "max_overflow": _env_int("SMARTSERVE_DB_MAX_OVERFLOW", 10),
         "pool_timeout": _env_int("SMARTSERVE_DB_POOL_TIMEOUT_S", 10),
         "pool_recycle": _env_int("SMARTSERVE_DB_POOL_RECYCLE_S", 1800),
@@ -83,6 +83,21 @@ def engine_options() -> dict[str, Any]:
             ),
         },
     }
+
+
+def pool_capacity() -> int:
+    """Connections one process may open (pool + overflow); used to size API admission control."""
+    opts = engine_options()
+    return int(opts["pool_size"]) + int(opts["max_overflow"])
+
+
+def default_max_inflight() -> int:
+    """Requests allowed in flight per API process.
+
+    A request can briefly hold two connections (its own session plus an inline event dispatch),
+    and the background dispatcher/jobs need a few; keep a reserve so checkout never times out.
+    """
+    return max(4, (pool_capacity() - 4) * 2 // 3)
 
 
 def make_engine(url: str) -> Engine:

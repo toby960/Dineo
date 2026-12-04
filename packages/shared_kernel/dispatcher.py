@@ -198,6 +198,13 @@ class Dispatcher:
                 s.rollback()
                 return "done"  # duplicate delivery: already processed
             handler(s, envelope)
+            if failure is not None:  # a retry succeeded: it is no longer "retrying" (LT-6)
+                s.execute(
+                    delete(DeliveryFailure).where(
+                        DeliveryFailure.consumer == consumer,
+                        DeliveryFailure.event_id == envelope.event_id,
+                    )
+                )
             s.commit()
             return "done"
         except Exception as exc:

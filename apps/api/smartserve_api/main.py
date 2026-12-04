@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -17,7 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from shared_kernel.config import get_settings
 from shared_kernel.correlation import get_correlation_id, set_correlation_id
-from shared_kernel.db import get_engine, session_factory
+from shared_kernel.db import default_max_inflight, get_engine, session_factory
 from shared_kernel.dispatcher import Dispatcher
 from shared_kernel.errors import AppError, error_body
 from shared_kernel.jobs import JobRunner
@@ -31,6 +32,9 @@ from smartserve_api.realtime import router as realtime_router
 log = get_logger("smartserve.api")
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 _DOCS_PATHS = ("/api/docs", "/api/v1/openapi.json")
+# Long-lived SSE streams and liveness never touch the pool per request: not admission-controlled.
+_UNMETERED_SUFFIXES = ("/realtime",)
+_UNMETERED_PATHS = ("/api/health/live",)
 # JSON API responses never need to load sub-resources or be framed.
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
@@ -80,6 +84,10 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
     app.state.dispatcher = dispatcher
     app.state.jobs = jobs
 
+    admission_limit = settings.max_inflight_requests or default_max_inflight()
+    admission = asyncio.Semaphore(admission_limit)
+    app.state.admission_limit = admission_limit
+
     @app.middleware("http")
     async def correlation_and_dispatch(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -90,7 +98,29 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
         except ValueError:
             cid = str(uuid.uuid4())
         set_correlation_id(cid)
-        response = await call_next(request)
+        path = request.url.path
+        if path.endswith(_UNMETERED_SUFFIXES) or path in _UNMETERED_PATHS:
+            response = await call_next(request)
+        else:
+            try:
+                await asyncio.wait_for(admission.acquire(), timeout=settings.admission_timeout_s)
+            except TimeoutError:
+                log.warning("admission queue timeout", extra={"ctx": {"limit": admission_limit}})
+                response = JSONResponse(
+                    error_body("SERVER_BUSY", "The server is busy, please retry", [], cid),
+                    status_code=503,
+                    headers={"Retry-After": "2"},
+                )
+            else:
+                try:
+                    response = await call_next(request)
+                    if settings.event_dispatch == "inline" and request.method in _UNSAFE:
+                        try:
+                            await run_in_threadpool(dispatcher.dispatch_pending)
+                        except Exception:  # dispatch failure must never fail the committed request
+                            log.exception("inline dispatch failed")
+                finally:
+                    admission.release()
         response.headers["X-Correlation-Id"] = cid
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -102,11 +132,6 @@ def create_app(modules: list[str] | None = None) -> FastAPI:
             response.headers.setdefault("Content-Security-Policy", _API_CSP)
         if settings.cookie_secure:  # TLS deployment
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if settings.event_dispatch == "inline" and request.method in _UNSAFE:
-            try:
-                await run_in_threadpool(dispatcher.dispatch_pending)
-            except Exception:  # dispatch failure must never fail the committed request
-                log.exception("inline dispatch failed")
         return response
 
     @app.exception_handler(AppError)

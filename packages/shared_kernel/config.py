@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     enable_fake_payments: bool = True  # never enable in production
     background_dispatch: bool = True  # API process polls the outbox in a thread
     max_request_body_bytes: int = 1024 * 1024  # 413 above this; webhooks/JSON are far smaller
+    # Admission control (load test LT-1): requests beyond this many in flight wait for a slot instead
+    # of all grabbing DB connections and starving each other. None = derived from the DB pool size.
+    max_inflight_requests: int | None = None
+    admission_timeout_s: float = 10.0  # waited this long for a slot -> 503 Retry-After
 
     @property
     def is_production(self) -> bool:
