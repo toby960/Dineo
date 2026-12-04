@@ -7,7 +7,9 @@ payload=<ContractModel>, actor=...)` inside the same transaction as the state ch
 
 Additions beyond the CLAUDE.md initial catalogue (approved by lead):
 `table.status_changed.v1`, `table.assistance_requested.v1`, `table.available.v1`,
-`order.ready.v1`, `order.status_changed.v1`, `bill.settled.v1`.
+`order.ready.v1`, `order.status_changed.v1`, `bill.settled.v1`, `table.assistance_cleared.v1`,
+`task.cancelled.v1`, `kitchen.ticket_updated.v1` (realtime hint only). `table.payment_completed.v1`
+gained optional `table_label`.
 
 | Event | Producer | Consumers (consumer name) |
 |---|---|---|
@@ -18,6 +20,9 @@ Additions beyond the CLAUDE.md initial catalogue (approved by lead):
 | table.payment_completed.v1 | tables | tasks (CLEAR_TABLE), notifications |
 | table.vacated.v1 | tables | tasks (complete CLEAR_TABLE, create CLEAN_TABLE) |
 | table.available.v1 | tables | tasks (complete open CLEAN_TABLE) |
+| table.assistance_cleared.v1 | tables | tasks (complete open ASSIST_TABLE) |
+| kitchen.ticket_updated.v1 | kitchen | (realtime hint only) |
+| task.cancelled.v1 | tasks | (realtime hint only) |
 | order.submitted.v1 | ordering | kitchen (tickets), tables (→ORDERING), analytics, notifications |
 | order.accepted.v1 | ordering | kitchen (activate tickets), notifications |
 | order.rejected.v1 | ordering | kitchen (void tickets), notifications, analytics |

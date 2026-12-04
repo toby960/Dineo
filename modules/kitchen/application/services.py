@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from contracts.events import (
+    KitchenTicketUpdatedV1,
     OrderItemPreparationStartedV1,
     OrderItemReadyV1,
     OrderItemV1,
@@ -553,23 +554,54 @@ def _emit_started(session: Session, ctx: ActionContext, ticket: TicketModel, lin
     )
 
 
+def _state(session: Session, ticket: TicketModel) -> tuple[str, tuple[str, ...]]:
+    return str(ticket.status), tuple(str(x.status) for x in _ticket_lines(session, ticket.id))
+
+
+def _hint_if_changed(
+    session: Session, ctx: ActionContext, ticket: TicketModel, before: tuple[str, tuple[str, ...]]
+) -> None:
+    """Realtime hint so every KDS screen refetches; emitted only for real changes."""
+    session.flush()
+    if _state(session, ticket) == before:
+        return
+    emit(
+        session,
+        "kitchen.ticket_updated.v1",
+        tenant_id=ctx.tenant_id,
+        location_id=ctx.location_id,
+        aggregate_id=ticket.id,
+        payload=KitchenTicketUpdatedV1(
+            ticket_id=ticket.id,
+            order_id=ticket.order_id,
+            station_id=ticket.station_id,
+            status=str(ticket.status),
+        ),
+        actor=ctx.actor,
+    )
+
+
 def start_ticket(session: Session, ctx: ActionContext, ticket_id: uuid.UUID) -> TicketModel:
     ticket = _load_ticket_locked(session, ctx, ticket_id)
+    before = _state(session, ticket)
     _assert_actionable(ticket)
     for line in _ticket_lines(session, ticket.id):
         _start_line(session, ctx, ticket, line)
     session.flush()
     _refresh_ticket(session, ticket, utcnow())
+    _hint_if_changed(session, ctx, ticket, before)
     return ticket
 
 
 def ready_ticket(session: Session, ctx: ActionContext, ticket_id: uuid.UUID) -> TicketModel:
     ticket = _load_ticket_locked(session, ctx, ticket_id)
+    before = _state(session, ticket)
     _assert_actionable(ticket)
     for line in _ticket_lines(session, ticket.id):
         _ready_line(session, ctx, ticket, line)
     session.flush()
     _refresh_ticket(session, ticket, utcnow())
+    _hint_if_changed(session, ctx, ticket, before)
     return ticket
 
 
@@ -592,33 +624,40 @@ def _load_line_locked(
 
 def start_line(session: Session, ctx: ActionContext, line_id: uuid.UUID) -> TicketModel:
     ticket, line = _load_line_locked(session, ctx, line_id)
+    before = _state(session, ticket)
     _start_line(session, ctx, ticket, line)
     session.flush()
     _refresh_ticket(session, ticket, utcnow())
+    _hint_if_changed(session, ctx, ticket, before)
     return ticket
 
 
 def ready_line(session: Session, ctx: ActionContext, line_id: uuid.UUID) -> TicketModel:
     ticket, line = _load_line_locked(session, ctx, line_id)
+    before = _state(session, ticket)
     _ready_line(session, ctx, ticket, line)
     session.flush()
     _refresh_ticket(session, ticket, utcnow())
+    _hint_if_changed(session, ctx, ticket, before)
     return ticket
 
 
 def bump_ticket(session: Session, ctx: ActionContext, ticket_id: uuid.UUID) -> TicketModel:
     ticket = _load_ticket_locked(session, ctx, ticket_id)
+    before = _state(session, ticket)
     _assert_actionable(ticket)
     if ticket.status == TicketStatus.BUMPED:
         return ticket
     if ticket.status != TicketStatus.READY:
         raise Conflict("Only ready tickets can be bumped", code="TICKET_NOT_READY")
     _set_ticket_status(ticket, TicketStatus.BUMPED, utcnow())
+    _hint_if_changed(session, ctx, ticket, before)
     return ticket
 
 
 def recall_ticket(session: Session, ctx: ActionContext, ticket_id: uuid.UUID) -> TicketModel:
     ticket = _load_ticket_locked(session, ctx, ticket_id)
+    before = _state(session, ticket)
     _assert_actionable(ticket)
     if ticket.status == TicketStatus.READY:
         return ticket
@@ -627,6 +666,7 @@ def recall_ticket(session: Session, ctx: ActionContext, ticket_id: uuid.UUID) ->
     now = utcnow()
     _set_ticket_status(ticket, TicketStatus.READY, now)
     ticket.recalled_at = now
+    _hint_if_changed(session, ctx, ticket, before)
     return ticket
 
 

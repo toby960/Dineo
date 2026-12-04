@@ -352,3 +352,54 @@ def test_auth_permissions_and_tenant_isolation(
         == 404
     )
     assert _tasks(client, other_tenant, other_tenant.admin.headers, status="all") == []
+
+
+def test_cancel_emits_task_cancelled_once(client: TestClient, tenant: TenantFixture, db: Session) -> None:
+    h = {**tenant.admin.headers, "Idempotency-Key": f"k-{uuid.uuid4().hex[:10]}"}
+    tid = client.post(tenant.url("/tasks"), headers=h, json={"title": "Wipe menus"}).json()["id"]
+    _act(client, tenant, tid, "cancel", tenant.admin.headers, {"reason": "done already"})
+    _act(client, tenant, tid, "cancel", tenant.admin.headers, {"reason": "again"})  # no-op
+    events = _outbox(db, "task.cancelled.v1", tid)
+    assert len(events) == 1 and events[0]["reason"] == "done already"
+
+
+def test_reassign_requires_active_staff_at_location(
+    client: TestClient, tenant: TenantFixture, other_tenant: TenantFixture
+) -> None:
+    h = {**tenant.admin.headers, "Idempotency-Key": f"k-{uuid.uuid4().hex[:10]}"}
+    tid = client.post(tenant.url("/tasks"), headers=h, json={"title": "Check patio"}).json()["id"]
+    outsider = other_tenant.staff("server")
+    for user_id in (str(outsider.user_id), str(uuid.uuid4())):
+        r = _act(client, tenant, tid, "reassign", tenant.admin.headers, {"user_id": user_id})
+        assert r.status_code == 422 and r.json()["error"]["code"] == "INVALID_ASSIGNEE"
+    insider = tenant.staff("server")
+    r = _act(client, tenant, tid, "reassign", tenant.admin.headers, {"user_id": str(insider.user_id)})
+    assert r.status_code == 200
+
+
+def test_assistance_cleared_completes_assist_task(
+    client: TestClient, tenant: TenantFixture, db: Session, dispatch: Any
+) -> None:
+    from contracts.events import TableAssistanceClearedV1, TableAssistanceRequestedV1
+
+    table_id, sid = uuid.uuid4(), uuid.uuid4()
+    _emit(
+        db,
+        tenant,
+        "table.assistance_requested.v1",
+        table_id,
+        TableAssistanceRequestedV1(table_id=table_id, table_session_id=sid, table_label="9", reason="help"),
+    )
+    dispatch()
+    assert [
+        t["kind"] for t in _tasks(client, tenant, status="open") if t.get("table_id") == str(table_id)
+    ] == ["ASSIST_TABLE"]
+    _emit(
+        db,
+        tenant,
+        "table.assistance_cleared.v1",
+        table_id,
+        TableAssistanceClearedV1(table_id=table_id, table_session_id=sid, cleared_by="staff:x"),
+    )
+    dispatch()
+    assert [t for t in _tasks(client, tenant, status="open") if t.get("table_id") == str(table_id)] == []

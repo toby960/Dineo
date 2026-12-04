@@ -12,7 +12,8 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from contracts.events import TaskCompletedV1, TaskCreatedV1
+from contracts.events import TaskCancelledV1, TaskCompletedV1, TaskCreatedV1
+from modules.identity.public import get_staff_member
 from modules.tasks.domain.model import (
     OPEN_STATUSES,
     TASK_MACHINE,
@@ -23,7 +24,7 @@ from modules.tasks.domain.model import (
 from modules.tasks.infrastructure.models import TaskEventModel, TaskMarkerModel, TaskModel
 from shared_kernel.audit import record_audit
 from shared_kernel.clock import utcnow
-from shared_kernel.errors import Conflict, NotFound
+from shared_kernel.errors import Conflict, NotFound, ValidationFailed
 from shared_kernel.events import Actor, emit
 from shared_kernel.ids import new_id
 
@@ -311,6 +312,8 @@ def reassign(session: Session, who: StaffActor, task_id: uuid.UUID, user_id: uui
     previous = task.assigned_to
     if previous == user_id and task.status == TaskStatus.OPEN:
         return task
+    if get_staff_member(session, who.tenant_id, who.location_id, user_id) is None:
+        raise ValidationFailed("Assignee must be active staff at this location", code="INVALID_ASSIGNEE")
     task.assigned_to = user_id
     task.acknowledged_at = None
     task.started_at = None
@@ -347,6 +350,23 @@ def cancel(session: Session, who: StaffActor, task_id: uuid.UUID, reason: str) -
         resource_type="task",
         resource_id=task.id,
         details={"reason": reason, "kind": task.kind},
+    )
+    emit(
+        session,
+        "task.cancelled.v1",
+        tenant_id=task.tenant_id,
+        location_id=task.location_id,
+        aggregate_id=task.id,
+        payload=TaskCancelledV1(
+            task_id=task.id,
+            kind=task.kind,
+            table_id=task.table_id,
+            table_session_id=task.table_session_id,
+            order_id=task.order_id,
+            cancelled_by=who.ref,
+            reason=reason[:200],
+        ),
+        actor=who.actor,
     )
     return task
 

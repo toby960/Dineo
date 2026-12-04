@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from contracts.events import (
     OrderReadyV1,
     OrderServedV1,
+    TableAssistanceClearedV1,
     TableAssistanceRequestedV1,
     TableAvailableV1,
     TablePaymentCompletedV1,
@@ -130,7 +131,7 @@ def on_payment_completed(session: Session, event: EventEnvelope) -> None:
     p = _parse(TablePaymentCompletedV1, event)
     if p is None or event.location_id is None:
         return
-    label = svc.last_known_table_label(session, event.tenant_id, p.table_id)
+    label = p.table_label or svc.last_known_table_label(session, event.tenant_id, p.table_id)
     svc.create_task(
         session,
         tenant_id=event.tenant_id,
@@ -199,7 +200,22 @@ def on_table_available(session: Session, event: EventEnvelope) -> None:
     )
 
 
+def on_assistance_cleared(session: Session, event: EventEnvelope) -> None:
+    p = _parse(TableAssistanceClearedV1, event)
+    if p is None:
+        return
+    svc.complete_open_tasks(
+        session,
+        event.tenant_id,
+        TaskModel.kind == TaskKind.ASSIST_TABLE,
+        TaskModel.table_id == p.table_id,
+        completed_by="system:table.assistance_cleared",
+        actor=SYSTEM,
+    )
+
+
 def subscribe(registry: ModuleRegistry) -> None:
+    registry.subscribe("table.assistance_cleared.v1", "tasks.complete_assist_table", on_assistance_cleared)
     registry.subscribe("order.ready.v1", "tasks.create_serve_order", on_order_ready)
     registry.subscribe("order.served.v1", "tasks.complete_serve_order", on_order_served)
     registry.subscribe("table.assistance_requested.v1", "tasks.create_assist_table", on_assistance_requested)

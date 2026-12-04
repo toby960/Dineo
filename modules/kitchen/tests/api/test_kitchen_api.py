@@ -475,3 +475,34 @@ def test_kds_permissions_and_tenant_isolation(
     assert r.status_code == 404
     theirs = client.get(other_tenant.url("/kitchen/tickets"), headers=other_tenant.admin.headers).json()
     assert all(x["order_id"] != str(order_id) for x in theirs["tickets"])
+
+
+def test_ticket_updates_emit_realtime_hint_only_on_change(
+    client: TestClient, tenant: TenantFixture, db: Session, dispatch: Any
+) -> None:
+    grill = _station(client, tenant, "HintGrill")
+    order_id, _ = _submit(db, tenant, [_item("Steak", [grill])])
+    dispatch()
+    t = _order_tickets(client, tenant, order_id)[0]
+
+    def hints() -> int:
+        db.rollback()
+        return len(
+            db.execute(
+                select(OutboxRecord).where(
+                    OutboxRecord.event_type == "kitchen.ticket_updated.v1",
+                    OutboxRecord.aggregate_id == uuid.UUID(t["id"]),
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    _post(client, tenant, f"/kitchen/tickets/{t['id']}/start")
+    _post(client, tenant, f"/kitchen/tickets/{t['id']}/start")  # no-op
+    assert hints() == 1
+    _post(client, tenant, f"/kitchen/tickets/{t['id']}/ready")
+    _post(client, tenant, f"/kitchen/tickets/{t['id']}/bump")
+    _post(client, tenant, f"/kitchen/tickets/{t['id']}/bump")  # no-op
+    _post(client, tenant, f"/kitchen/tickets/{t['id']}/recall")
+    assert hints() == 4
