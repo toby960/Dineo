@@ -96,3 +96,19 @@ def test_gateway_maps_provider_payload_to_neutral_event(monkeypatch: pytest.Monk
     with pytest.raises(WebhookVerificationError) as exc:
         gw.verify_webhook(_hdr(bad), bad)
     assert exc.value.code == "WEBHOOK_PAYLOAD_INVALID"
+
+
+def test_non_ascii_signature_is_rejected_not_a_type_error() -> None:
+    """Regression (WS-A): hmac.compare_digest on str raised TypeError for non-ASCII input."""
+    import pytest as _pytest
+
+    from modules.payments.application.ports import WebhookVerificationError
+    from modules.payments.infrastructure.adapters.fake_gateway import verify_signature
+
+    body = b'{"id":"e"}'
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    for header in (f"t={int(now.timestamp())},v1=éé", f"t={int(now.timestamp())},v1=\U0001f600"):
+        with _pytest.raises(WebhookVerificationError):
+            verify_signature({"X-Fake-Signature": header}, body, secret="s", now=now)

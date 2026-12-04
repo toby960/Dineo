@@ -9,7 +9,6 @@ from datetime import date
 
 from pydantic import BaseModel
 from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from contracts.events import (
@@ -47,8 +46,8 @@ from modules.ordering.domain.model import (
     validate_modifiers,
     within_cancel_window,
 )
+from modules.ordering.infrastructure.counters import allocate_order_number
 from modules.ordering.infrastructure.models import (
-    OrderCounterModel,
     OrderItemModel,
     OrderItemModifierModel,
     OrderModel,
@@ -291,21 +290,11 @@ def _maybe_ready(db: Session, order: OrderModel, actor: Actor) -> None:
 
 
 # ------------------------------------------------------------------ submit
-def _next_number(
-    db: Session, tenant_id: uuid.UUID, location_id: uuid.UUID, timezone: str
-) -> tuple[str, date]:
+def _next_number(tenant_id: uuid.UUID, location_id: uuid.UUID, timezone: str) -> tuple[str, date]:
+    """Allocated in its own autocommit statement (see infrastructure/counters.py), so submits of
+    one location are not serialized on the counter row until commit."""
     day = business_date(utcnow(), timezone)
-    stmt = (
-        pg_insert(OrderCounterModel)
-        .values(location_id=location_id, business_date=day, tenant_id=tenant_id, last_value=1)
-        .on_conflict_do_update(
-            index_elements=["location_id", "business_date"],
-            set_={"last_value": OrderCounterModel.last_value + 1},
-        )
-        .returning(OrderCounterModel.last_value)
-    )
-    value = int(db.execute(stmt).scalar_one())
-    return format_order_number(value), day
+    return format_order_number(allocate_order_number(tenant_id, location_id, day)), day
 
 
 def submit_order(
@@ -377,7 +366,7 @@ def submit_order(
             details=modifier_problems,
         )
 
-    number, day = _next_number(db, tenant_id, location_id, settings.timezone)
+    number, day = _next_number(tenant_id, location_id, settings.timezone)
     requires_acceptance = settings.order_acceptance == "manual"
     now = utcnow()
     order = OrderModel(
@@ -504,6 +493,7 @@ def _cancel_whole(db: Session, order: OrderModel, actor: Actor, reason: str) -> 
         if i.status != ItemStatus.CANCELLED:
             i.status = ItemStatus.CANCELLED
             i.cancelled_at = now
+    _recompute_subtotal(order)  # subtotal covers non-cancelled items only (0 once cancelled)
     _transition(db, order, S.CANCELLED, actor, reason)
     _emit(
         db,
@@ -655,12 +645,24 @@ def serve_order(db: Session, order: OrderModel, actor: Actor) -> OrderModel:
 
 
 # ------------------------------------------------------------------ event-driven changes
+# Kitchen progress is meaningless for orders that will never be cooked or billed: a late or
+# duplicate kitchen event must not flip their items back to PREPARING/READY.
+_KITCHEN_EVENTS_IGNORED: frozenset[OrderStatus] = frozenset({S.DRAFT, S.REJECTED, S.CANCELLED})
+
+
 def _locked_order_for_event(db: Session, tenant_id: uuid.UUID, order_id: uuid.UUID) -> OrderModel | None:
     try:
-        return get_order(db, tenant_id, order_id, lock=True)
+        order = get_order(db, tenant_id, order_id, lock=True)
     except NotFound:
         log.warning("ordering: event for unknown order ignored", extra={"ctx": {"order_id": str(order_id)}})
         return None
+    if S(order.status) in _KITCHEN_EVENTS_IGNORED:
+        log.info(
+            "ordering: kitchen event for a closed order ignored",
+            extra={"ctx": {"order_id": str(order_id), "status": order.status}},
+        )
+        return None
+    return order
 
 
 def apply_item_preparation_started(

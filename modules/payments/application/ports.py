@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
 ProviderEventType = Literal[
@@ -57,6 +57,9 @@ class ProviderEvent:
     currency: str | None
     provider_refund_reference: str | None = None
     failure_reason: str | None = None
+    # Our payment id echoed back by the provider (e.g. client_reference_id / metadata). Lets a
+    # webhook that beats initiation step 3 find its payment.
+    merchant_reference: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,9 +77,13 @@ class ProviderTransaction:
 class PaymentGateway(Protocol):
     name: str
     timeout_seconds: float
+    # How long a checkout stays payable at the provider. A PENDING payment must keep
+    # reserving its amount at least this long, or two guests can both pay the same balance.
+    checkout_ttl: timedelta
 
     def create_checkout(self, request: CheckoutRequest) -> CheckoutSession:
-        """Raises ProviderError on outage/timeout."""
+        """Idempotent per request.payment_id (a retry returns the same checkout). Must enforce
+        timeout_seconds. Raises ProviderError on outage/timeout."""
         ...
 
     def refund(self, provider_reference: str, amount_minor: int, idempotency_key: str) -> RefundResult:

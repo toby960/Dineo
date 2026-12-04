@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
 from shared_kernel.state_machine import StateMachine
@@ -48,3 +49,20 @@ def status_for(total_minor: int, paid_minor: int, has_lines: bool) -> BillStatus
     if paid_minor > 0:
         return B.PARTIALLY_PAID
     return B.OPEN
+
+
+# C0/C1 control characters and invisible format characters. NUL in particular makes
+# Postgres reject the row (text and JSONB), which would turn a typo into a 500.
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]")
+_WS = re.compile(r"[\t\n]+")
+MAX_REASON = 200
+
+
+def clean_reason(value: str, max_len: int = MAX_REASON) -> str:
+    """Staff-entered free text (discount reasons): drop control/invisible characters, turn
+    tabs/newlines into spaces, trim. Raises ValueError if nothing printable is left.
+    HTML escaping is the renderer's job."""
+    cleaned = _WS.sub(" ", _CONTROL.sub("", value)).strip()[:max_len].strip()
+    if not cleaned:
+        raise ValueError("reason must contain printable text")
+    return cleaned

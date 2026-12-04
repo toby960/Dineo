@@ -81,9 +81,15 @@ changes never alter an existing bill. Tip options are snapshotted on the bill.
   payment is recorded with `applied=false` and audited (`bill.payment_not_applied`).
 - An ACTIVE bill (OPEN/PARTIALLY_PAID) is recalculated when an order of its session is
   submitted, cancelled (incl. single items) or rejected (audit `bill.recalculated` when the
-  total changes). An order arriving for a SETTLED bill is audited `bill.order_after_settlement`.
+  total changes). If a recalculation leaves the bill paid above its new total (an item cancelled
+  after a partial payment), it settles and the overpayment is audited (`bill.overpayment`,
+  `reason`) so a guest can be refunded.
+- A SETTLED bill is an immutable snapshot and is never recalculated. An order arriving for it is
+  audited `bill.order_after_settlement`; a paid order that is later cancelled or rejected is
+  audited `bill.order_changed_after_settlement` (`change`, `order_id`, totals) for a refund.
 - Discounts: only while OPEN with nothing paid (409 `BILL_HAS_PAYMENTS` / `BILL_NOT_OPEN`);
-  audited `bill.discount_applied` with before/after totals.
+  audited `bill.discount_applied` with before/after totals. `amount_minor` ≤ 10^12; `reason` has
+  control/invisible characters (incl. NUL) removed and must keep printable text (else 422).
 
 ### Concurrency
 

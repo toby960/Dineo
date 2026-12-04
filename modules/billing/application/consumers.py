@@ -56,29 +56,36 @@ def on_payment_refunded(session: Session, event: EventEnvelope) -> None:
         svc.record_refund(session, event.tenant_id, p, _actor(event))
 
 
-def _orders_changed(session: Session, event: EventEnvelope, table_session_id: uuid.UUID | None) -> None:
+def _orders_changed(
+    session: Session, event: EventEnvelope, table_session_id: uuid.UUID | None, order_id: uuid.UUID
+) -> None:
     if table_session_id is not None:
         svc.on_orders_changed(
-            session, event.tenant_id, table_session_id, _actor(event), event.event_type.removesuffix(".v1")
+            session,
+            event.tenant_id,
+            table_session_id,
+            _actor(event),
+            event.event_type.removesuffix(".v1"),
+            order_id,
         )
 
 
 def on_order_submitted(session: Session, event: EventEnvelope) -> None:
     p = _parse(OrderSubmittedV1, event)
     if p is not None:
-        _orders_changed(session, event, p.table_session_id)
+        _orders_changed(session, event, p.table_session_id, p.order_id)
 
 
 def on_order_cancelled(session: Session, event: EventEnvelope) -> None:
     p = _parse(OrderCancelledV1, event)
     if p is not None:
-        _orders_changed(session, event, p.table_session_id)
+        _orders_changed(session, event, p.table_session_id, p.order_id)
 
 
 def on_order_rejected(session: Session, event: EventEnvelope) -> None:
     p = _parse(OrderRejectedV1, event)
     if p is not None:
-        _orders_changed(session, event, p.table_session_id)
+        _orders_changed(session, event, p.table_session_id, p.order_id)
 
 
 def subscribe(registry: ModuleRegistry) -> None:

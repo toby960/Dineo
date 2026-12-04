@@ -44,6 +44,7 @@ from modules.payments.domain.model import (
     status_after_refunds,
     validate_payment_request,
     validate_refund,
+    validate_split_policy,
 )
 from modules.payments.infrastructure.adapters.registry import (
     available_providers,
@@ -67,7 +68,22 @@ log = get_logger("smartserve.payments")
 
 # A PENDING online payment reserves its amount against the bill for this long, so two devices
 # cannot both start paying the full balance. After that it no longer blocks new attempts.
+# The effective hold is never shorter than any provider's checkout lifetime (+ clock skew):
+# a checkout that can still be approved must keep its reservation, or the bill is paid twice.
 PENDING_HOLD = timedelta(minutes=15)
+CHECKOUT_SKEW = timedelta(minutes=5)
+# A PENDING payment with no provider reference is an initiation in progress (step 2 of
+# create_online_payment). Longer than any gateway timeout; after it the initiation is abandoned.
+INITIATION_GRACE = timedelta(minutes=2)
+
+
+def pending_hold() -> timedelta:
+    hold = PENDING_HOLD
+    for name in available_providers():
+        gateway = get_gateway(name)
+        if gateway is not None:
+            hold = max(hold, gateway.checkout_ttl + CHECKOUT_SKEW)
+    return hold
 
 
 class WebhookRejected(AppError):
@@ -112,14 +128,36 @@ def _lock_bill(db: Session, bill_id: uuid.UUID) -> None:
     db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"payments.bill:{bill_id}", 0))))
 
 
+def _expire_stale_initiations(db: Session, tenant_id: uuid.UUID, bill_id: uuid.UUID) -> None:
+    """A PENDING payment that never got a provider reference (crash/timeout between the commit
+    of step 1 and step 3 of initiation) is FAILED once INITIATION_GRACE has passed. The guest
+    never received a checkout URL. If the provider did create a checkout and it is approved
+    anyway, its webhook still matches (merchant reference) and FAILED -> SUCCEEDED credits it."""
+    stale = db.execute(
+        select(PaymentModel)
+        .where(
+            PaymentModel.tenant_id == tenant_id,
+            PaymentModel.bill_id == bill_id,
+            PaymentModel.status == PaymentStatus.PENDING,
+            PaymentModel.provider_reference.is_(None),
+            PaymentModel.created_at <= utcnow() - INITIATION_GRACE,
+        )
+        .with_for_update(skip_locked=True)
+    ).scalars()
+    for p in stale:
+        log.warning("payment initiation abandoned", extra={"ctx": {"payment_id": str(p.id)}})
+        _mark_failed(db, p, FailureReason.INITIATION_ABANDONED, Actor.system("payments.expiry"))
+
+
 def _available_for_bill(db: Session, tenant_id: uuid.UUID, bill: billing_public.PayableBill) -> int:
-    hold_since = utcnow() - PENDING_HOLD
+    _expire_stale_initiations(db, tenant_id, bill.bill_id)
+    now = utcnow()
     in_flight = db.execute(
         select(func.coalesce(func.sum(PaymentModel.amount_minor), 0)).where(
             PaymentModel.tenant_id == tenant_id,
             PaymentModel.bill_id == bill.bill_id,
             PaymentModel.status == PaymentStatus.PENDING,
-            PaymentModel.created_at > hold_since,
+            PaymentModel.created_at > now - pending_hold(),
         )
     ).scalar_one()
     collected = db.execute(
@@ -246,18 +284,25 @@ def _mark_failed(db: Session, p: PaymentModel, reason: FailureReason, actor: Act
 
 
 # ------------------------------------------------------------------ create (online)
-def create_online_payment(
+def begin_online_payment(
     db: Session, payer: PayerContext, *, bill_id: uuid.UUID, amount_minor: int, tip_minor: int
-) -> CreatedPayment:
+) -> PaymentModel:
+    """Initiation step 1 (caller commits right after): validate under the bill lock and create
+    the PENDING payment (it reserves its amount) + payment.initiated. No provider call here, so
+    neither the bill lock nor the transaction waits on the network (load test LT-5)."""
     bill = _load_bill_for(db, payer, bill_id)
     _lock_bill(db, bill.bill_id)
     available = _available_for_bill(db, payer.tenant_id, bill)
     validate_payment_request(
         _bill_snapshot(bill), amount_minor=amount_minor, tip_minor=tip_minor, available_minor=available
     )
+    if payer.table_session_id is not None:
+        policy = restaurants_public.get_location_settings(db, payer.tenant_id, bill.location_id).data
+        validate_split_policy(
+            policy.split_bill_policy, amount_minor=amount_minor, balance_due_minor=bill.balance_due_minor
+        )
     provider = default_online_provider()
-    gateway = get_gateway(provider) if provider else None
-    if provider is None or gateway is None:
+    if provider is None or get_gateway(provider) is None:
         raise ProviderUnavailable(
             "No online payment provider is configured; please ask staff",
             code="PAYMENT_PROVIDER_NOT_CONFIGURED",
@@ -279,29 +324,60 @@ def create_online_payment(
         initiated_by_type=payer.actor.type,
         initiated_by_id=payer.actor.id,
         version=1,
+        created_at=utcnow(),
     )
     db.add(p)
     db.flush()
-    try:
-        checkout = gateway.create_checkout(
-            CheckoutRequest(
-                payment_id=p.id,
-                tenant_id=p.tenant_id,
-                location_id=p.location_id,
-                amount_minor=charged_total(amount_minor, tip_minor),
-                currency=p.currency,
-            )
-        )
-    except ProviderError as exc:
-        log.warning(
-            "payment provider unavailable",
-            extra={"ctx": {"payment_id": str(p.id), "provider": provider, "error": str(exc)}},
-        )
-        _mark_failed(db, p, FailureReason.PROVIDER_UNAVAILABLE, Actor.system(f"payments.{provider}"))
-        return CreatedPayment(p, None)
-    p.provider_reference = checkout.provider_reference
     _emit_initiated(db, p, payer.actor)
-    return CreatedPayment(p, checkout.redirect_url)
+    return p
+
+
+def complete_online_payment(db: Session, tenant_id: uuid.UUID, payment_id: uuid.UUID) -> CreatedPayment:
+    """Initiation steps 2 and 3. Safe to repeat (idempotent replays and concurrent duplicates
+    resume here): the provider call is idempotent per payment_id.
+
+    2. ends any open transaction, then calls the provider with no transaction or lock held;
+    3. in a new transaction, under the payment row lock, records the provider reference or marks
+       the payment FAILED (PROVIDER_UNAVAILABLE). Never marks anything as paid: only a verified
+       webhook does, and one arriving before step 3 is matched by its merchant reference."""
+    p = get_payment(db, tenant_id, payment_id)
+    if PaymentStatus(p.status) != PaymentStatus.PENDING:
+        return CreatedPayment(p, None)
+    gateway = get_gateway(p.provider)
+    request = CheckoutRequest(
+        payment_id=p.id,
+        tenant_id=p.tenant_id,
+        location_id=p.location_id,
+        amount_minor=charged_total(p.amount_minor, p.tip_minor),
+        currency=p.currency,
+    )
+    db.commit()  # step 2 runs outside any transaction: no row/advisory lock, connection released
+    checkout = None
+    error: str | None = None
+    try:
+        if gateway is None:
+            raise ProviderError(f"provider {p.provider} not available")
+        checkout = gateway.create_checkout(request)
+    except ProviderError as exc:
+        error = str(exc)
+    p = get_payment(db, tenant_id, payment_id, for_update=True)
+    status = PaymentStatus(p.status)
+    if checkout is not None:
+        if p.provider_reference is None:
+            p.provider_reference = checkout.provider_reference
+        elif p.provider_reference != checkout.provider_reference:
+            log.error(
+                "provider returned a different checkout for the same payment",
+                extra={"ctx": {"payment_id": str(p.id)}},
+            )
+        return CreatedPayment(p, checkout.redirect_url if status == PaymentStatus.PENDING else None)
+    log.warning(
+        "payment provider unavailable",
+        extra={"ctx": {"payment_id": str(p.id), "provider": p.provider, "error": error}},
+    )
+    if status == PaymentStatus.PENDING and p.provider_reference is None:
+        _mark_failed(db, p, FailureReason.PROVIDER_UNAVAILABLE, Actor.system(f"payments.{p.provider}"))
+    return CreatedPayment(p, None)
 
 
 # ------------------------------------------------------------------ manual (human fallback)
@@ -378,7 +454,7 @@ def get_payment(
     if table_session_id is not None:
         stmt = stmt.where(PaymentModel.table_session_id == table_session_id)
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     p = db.execute(stmt).scalar_one_or_none()
     if p is None:
         raise NotFound("Payment not found", code="PAYMENT_NOT_FOUND")
@@ -553,7 +629,8 @@ def handle_webhook(db: Session, provider: str, headers: Mapping[str, str], raw_b
         log.info("duplicate webhook ignored", extra={"ctx": {"provider_event_id": event.provider_event_id}})
         return WebhookResult("duplicate", True, None)
     record = db.get(WebhookEventModel, inserted[0])
-    assert record is not None
+    if record is None:  # explicit: asserts are stripped under python -O
+        raise RuntimeError("webhook dedupe row vanished inside its own transaction")
 
     if event.type == "other" or not event.provider_reference:
         record.outcome = "ignored"
@@ -565,6 +642,8 @@ def handle_webhook(db: Session, provider: str, headers: Mapping[str, str], raw_b
         .where(PaymentModel.provider == provider, PaymentModel.provider_reference == event.provider_reference)
         .with_for_update()
     ).scalar_one_or_none()
+    if p is None:
+        p = _match_by_merchant_reference(db, provider, event)
     if p is None:
         log.warning(
             "webhook for unknown payment", extra={"ctx": {"provider_event_id": event.provider_event_id}}
@@ -589,6 +668,26 @@ def handle_webhook(db: Session, provider: str, headers: Mapping[str, str], raw_b
         extra={"ctx": {"payment_id": str(p.id), "event_type": event.type, "outcome": outcome}},
     )
     return WebhookResult(outcome, False, p.id)
+
+
+def _match_by_merchant_reference(db: Session, provider: str, event: ProviderEvent) -> PaymentModel | None:
+    """A webhook can arrive before initiation step 3 stored the provider reference. The
+    provider echoes our payment id as merchant reference: adopt the reference then, but only
+    for a payment of this provider that has none yet (never re-point an existing one)."""
+    try:
+        pid = uuid.UUID(event.merchant_reference or "")
+    except ValueError:
+        return None
+    p = db.execute(
+        select(PaymentModel)
+        .where(PaymentModel.id == pid, PaymentModel.provider == provider)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if p is None or p.provider_reference is not None:
+        return None
+    p.provider_reference = event.provider_reference
+    return p
 
 
 def _on_payment_succeeded(db: Session, p: PaymentModel, event: ProviderEvent, actor: Actor) -> str:

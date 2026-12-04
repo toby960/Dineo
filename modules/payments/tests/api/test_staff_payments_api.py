@@ -393,8 +393,16 @@ def test_reconciliation_detects_mismatches(
         == 403
     )
 
+    # saving a run writes a record: read-only roles (server, auditor) are refused
+    for read_only in (server, tenant.staff("auditor")):
+        denied = client.post(
+            tenant.url("/payments/reconciliation/runs"), json={"date": today}, headers=read_only.headers
+        )
+        assert denied.status_code == 403, denied.text
     run = client.post(
-        tenant.url("/payments/reconciliation/runs"), json={"date": today}, headers=server.headers
+        tenant.url("/payments/reconciliation/runs"),
+        json={"date": today},
+        headers=tenant.staff("cashier").headers,
     )
     assert run.status_code == 201 and run.json()["mismatch_count"] == rep["mismatch_count"]
     db.rollback()

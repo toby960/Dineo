@@ -63,12 +63,31 @@ Refund: `PENDING → SUCCEEDED | FAILED` (both final).
   `bill.allow_tips`. The bill must not be `SETTLED` or `VOID`. The browser never sends
   totals: schemas use `extra="forbid"`.
 - `payable = max(0, min(balance_due − in_flight, total − collected − in_flight))`. Here
-  `in_flight` is this bill's PENDING payments from the last 15 minutes (`PENDING_HOLD`), and
-  `collected` is our SUCCEEDED/REFUNDED payments. The `total − collected` bound blocks
+  `in_flight` is this bill's PENDING payments still on hold: `PENDING_HOLD` (15 min) but never
+  shorter than any enabled provider's `checkout_ttl` + 5 min skew (fake: 30 + 5 = 35 min), so a
+  checkout that can still be approved keeps its reservation. `collected`
+  is our SUCCEEDED/REFUNDED payments. The `total − collected` bound blocks
   over-collection while billing has not yet applied a success event. Creation is serialized
   per bill with a transaction-scoped advisory lock.
+- With `split_bill_policy=disabled` a customer must pay the whole balance in one payment (422
+  `PARTIAL_PAYMENT_NOT_ALLOWED`); staff manual payments may still be partial.
+- Refund `reason`: control/invisible characters (incl. NUL) are removed; empty ⇒ 422.
 - The customer is charged `amount_minor + tip_minor`. Refunds are capped at that total
   minus SUCCEEDED and PENDING refunds.
+- **Initiation in three steps** (load test LT-5): (1) one transaction validates under the bill
+  lock, creates the PENDING payment (it reserves its amount), emits `payment.initiated` and stores
+  the Idempotency-Key, then commits; (2) the provider's `create_checkout` (idempotent per
+  `payment_id`, with its timeout) is called with **no transaction or lock held**; (3) a new
+  transaction, under the payment row lock, records the provider reference (or marks the payment
+  FAILED `PROVIDER_UNAVAILABLE`) and stores the final response on the idempotency key.
+  - A webhook that arrives before step 3 is matched by `merchant_reference` (our payment id,
+    echoed by the provider) and adopts the provider reference, so it settles normally.
+  - A replay of the same key whose earlier attempt never finished resumes steps 2-3 (same
+    payment, same checkout). Concurrent duplicates converge the same way.
+  - A crash between steps leaves a PENDING payment without a reference: never success. It
+    reserves its amount for `INITIATION_GRACE` (2 min), after which the next initiation on the bill
+    marks it FAILED `INITIATION_ABANDONED` (503 on replay). If its provider checkout is approved
+    anyway, the webhook still matches it and FAILED → SUCCEEDED credits the money.
 - Returning from the provider page, or polling `GET`, is never proof of payment. Only a
   verified webhook moves a payment to SUCCEEDED.
 - Refunds and manual payments need an `Idempotency-Key`, and are written to the audit log
@@ -105,7 +124,7 @@ Staff routes, under `/api/v1/locations/{location_id}`:
 | POST | `/payments/{id}/refunds` `{amount_minor, reason}` | PAYMENTS_REFUND + Idempotency-Key. 201 SUCCEEDED/PENDING. 409 `REFUND_EXCEEDS_REFUNDABLE` / `PAYMENT_NOT_REFUNDABLE` / `REFUND_FAILED`. 503 when the provider is down (refund saved as FAILED) |
 | POST | `/bills/{bill_id}/manual-payments` `{amount_minor, tip_minor, method: cash\|external_terminal}` | PAYMENTS_RECORD_MANUAL + Idempotency-Key. Succeeds at once (provider `manual`) |
 | GET | `/payments/reconciliation?date=YYYY-MM-DD` | PAYMENTS_READ |
-| POST | `/payments/reconciliation/runs` `{date}` | PAYMENTS_READ. Saves the report and audits it |
+| POST | `/payments/reconciliation/runs` `{date}` | PAYMENTS_RECORD_MANUAL (cashier, manager, admin; not server/auditor). Saves the report and audits it |
 
 Default roles: the manager/admin roles can refund. Cashier can record manual payments but
 cannot refund. Server, auditor and cashier can read payments.
@@ -133,15 +152,17 @@ it with `app.dependency_overrides[customer_session_dependency]`.
   handler idempotent and safe out of order: a late decline after a success is ignored, and a
   second success is a no-op.
 - The adapter maps provider payloads to a neutral `ProviderEvent`. Provider fields never
-  reach the domain or the database.
+  reach the domain or the database. Types are strict: `amount_minor` must be a JSON integer
+  (a float like 5500.9 is rejected, never truncated), string fields ≤ 200 chars without NUL,
+  currency ≤ 3 chars; anything else is 400 `WEBHOOK_PAYLOAD_INVALID` with nothing recorded.
 
 ## Events emitted (`contracts.events`)
 
 | Event | When |
 |---|---|
-| `payment.initiated.v1` | Checkout created at the provider, or a manual payment is recorded |
+| `payment.initiated.v1` | Payment intent created (initiation step 1, before the provider call), or a manual payment is recorded |
 | `payment.succeeded.v1` | Verified success webhook whose amount and currency match; or a manual payment (`method` cash/external_terminal, provider `manual`) |
-| `payment.failed.v1` | Decline webhook, or provider outage at creation (`reason` `DECLINED` / `PROVIDER_UNAVAILABLE`) |
+| `payment.failed.v1` | Decline webhook, provider outage/timeout at creation, or an abandoned initiation (`reason` `DECLINED` / `PROVIDER_UNAVAILABLE` / `INITIATION_ABANDONED`) |
 | `payment.refunded.v1` | Refund succeeded: synchronously, by webhook, or a refund done in the provider's dashboard |
 
 Events go out through the transactional outbox in the same transaction as the state change,

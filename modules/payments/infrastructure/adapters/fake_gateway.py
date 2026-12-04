@@ -114,7 +114,9 @@ def verify_signature(
             "Signature timestamp outside tolerance", code="WEBHOOK_SIGNATURE_EXPIRED"
         )
     expected = compute_signature(secret, ts, raw_body)
-    if not any(hmac.compare_digest(expected, s) for s in sigs):
+    # compare bytes: compare_digest on str raises TypeError for non-ASCII input (a 500)
+    expected_b = expected.encode()
+    if not any(hmac.compare_digest(expected_b, s.encode("utf-8", "replace")) for s in sigs):
         raise WebhookVerificationError("Signature mismatch")
 
 
@@ -126,8 +128,11 @@ def build_event_body(
     currency: str,
     refund_ref: str | None = None,
     decline_code: str | None = None,
+    merchant_ref: str | None = None,
 ) -> bytes:
     data: dict[str, Any] = {"checkout": checkout_ref, "amount_minor": amount_minor, "currency": currency}
+    if merchant_ref:
+        data["merchant_reference"] = merchant_ref
     if refund_ref:
         data["refund"] = refund_ref
     if decline_code:
@@ -141,9 +146,19 @@ def build_event_body(
     return json.dumps(body, separators=(",", ":")).encode()
 
 
+def _text(value: Any, *, required: bool = False, max_len: int = 200) -> str | None:
+    """A provider string field: must be a non-empty string that fits our columns."""
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not value or len(value) > max_len or "\x00" in value:
+        raise ValueError("invalid string field")
+    return value
+
+
 # ------------------------------------------------------------------ the adapter
 class FakePaymentGateway:
     name = "fake"
+    checkout_ttl = CHECKOUT_TTL
 
     def __init__(self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS) -> None:
         self.timeout_seconds = timeout_seconds
@@ -161,6 +176,16 @@ class FakePaymentGateway:
         ref = f"fk_{new_opaque_token(24)}"
         now = utcnow()
         with session_factory()() as s, s.begin():
+            existing = s.execute(
+                select(FakeCheckoutModel).where(
+                    FakeCheckoutModel.merchant_reference == str(request.payment_id)
+                )
+            ).scalar_one_or_none()
+            if existing is not None:  # idempotent per payment_id, like real providers' keys
+                return CheckoutSession(
+                    existing.provider_reference,
+                    f"{get_settings().public_web_url}/fake-pay/{existing.provider_reference}",
+                )
             s.add(
                 FakeCheckoutModel(
                     provider_reference=ref,
@@ -211,18 +236,23 @@ class FakePaymentGateway:
         verify_signature(headers, raw_body, secret=get_settings().fake_payment_webhook_secret)
         try:
             body = json.loads(raw_body)
-            event_id = str(body["id"])
-            raw_type = str(body["type"])
             data = body.get("data") or {}
+            if not isinstance(data, dict):
+                raise TypeError("data must be an object")
             amount = data.get("amount_minor")
+            # Money must be an exact integer: int(12.9) would silently become 12 and could
+            # make a wrong amount "match". bool is an int subclass and is rejected too.
+            if amount is not None and (not isinstance(amount, int) or isinstance(amount, bool)):
+                raise TypeError("amount_minor must be an integer")
             return ProviderEvent(
-                provider_event_id=event_id,
-                type=_EVENT_TYPES.get(raw_type, "other"),
-                provider_reference=data.get("checkout"),
-                amount_minor=int(amount) if amount is not None else None,
-                currency=data.get("currency"),
-                provider_refund_reference=data.get("refund"),
-                failure_reason=data.get("decline_code"),
+                provider_event_id=_text(body["id"], required=True) or "",
+                type=_EVENT_TYPES.get(_text(body["type"], required=True) or "", "other"),
+                provider_reference=_text(data.get("checkout")),
+                amount_minor=amount,
+                currency=_text(data.get("currency"), max_len=3),
+                provider_refund_reference=_text(data.get("refund")),
+                failure_reason=_text(data.get("decline_code")),
+                merchant_reference=_text(data.get("merchant_reference")),
             )
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise WebhookVerificationError(
@@ -306,5 +336,6 @@ def complete_checkout(
             amount_minor=amount,
             currency=row.currency,
             decline_code=None if outcome == "approve" else "card_declined",
+            merchant_ref=row.merchant_reference,
         )
     return {"X-Fake-Signature": sign_webhook(body)}, body

@@ -4,8 +4,9 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
+from modules.payments.domain.model import clean_reason
 from modules.payments.infrastructure.models import PaymentModel, RefundModel
 from shared_kernel.schemas import ApiModel, ApiResponse
 
@@ -27,6 +28,11 @@ class ManualPaymentIn(ApiModel):
 class RefundIn(ApiModel):
     amount_minor: int = Field(gt=0, le=MAX_MINOR)
     reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, v: str) -> str:
+        return clean_reason(v)
 
 
 class FakeCompleteIn(ApiModel):

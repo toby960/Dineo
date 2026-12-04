@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -35,6 +36,7 @@ class PaymentMethod(StrEnum):
 class FailureReason(StrEnum):
     PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
     DECLINED = "DECLINED"
+    INITIATION_ABANDONED = "INITIATION_ABANDONED"  # crashed/timed out before a checkout existed
 
 
 MANUAL_PROVIDER = "manual"
@@ -147,3 +149,27 @@ def status_after_refunds(*, amount_minor: int, tip_minor: int, refunded_minor: i
     if refunded_minor >= charged_total(amount_minor, tip_minor):
         return PaymentStatus.REFUNDED
     return PaymentStatus.PARTIALLY_REFUNDED
+
+
+def validate_split_policy(policy: str, *, amount_minor: int, balance_due_minor: int) -> None:
+    """With splitting disabled a guest pays the whole balance in one payment (staff can still
+    take partial manual payments as a human fallback)."""
+    if policy == "disabled" and amount_minor != balance_due_minor:
+        raise ValidationFailed(
+            "Paying part of the bill is not enabled here; please pay the full balance or ask staff",
+            code="PARTIAL_PAYMENT_NOT_ALLOWED",
+            details=[{"balance_due_minor": balance_due_minor, "requested_minor": amount_minor}],
+        )
+
+
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]")
+_WS = re.compile(r"[\t\n]+")
+
+
+def clean_reason(value: str, max_len: int = 500) -> str:
+    """Staff free text (refund reasons): drop control/invisible characters (NUL is rejected by
+    Postgres text/JSONB), tabs/newlines become spaces, trim. ValueError if nothing is left."""
+    cleaned = _WS.sub(" ", _CONTROL.sub("", value)).strip()[:max_len].strip()
+    if not cleaned:
+        raise ValueError("reason must contain printable text")
+    return cleaned

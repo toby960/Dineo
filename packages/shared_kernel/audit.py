@@ -23,7 +23,7 @@ class AuditRecord(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     location_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     actor_type: Mapped[str] = mapped_column(String(20))
-    actor_id: Mapped[str] = mapped_column(String(120))
+    actor_id: Mapped[str] = mapped_column(String(160))  # module actor ids allow 160
     action: Mapped[str] = mapped_column(String(120), index=True)
     resource_type: Mapped[str] = mapped_column(String(60))
     resource_id: Mapped[str] = mapped_column(String(120))

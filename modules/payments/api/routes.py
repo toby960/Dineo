@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import update
 
 from contracts.permissions import Permission
 from modules.identity.public import StaffContext, require_location_staff
@@ -36,7 +37,7 @@ from shared_kernel.correlation import get_correlation_id
 from shared_kernel.db import DbSession
 from shared_kernel.errors import NotFound, error_body
 from shared_kernel.events import Actor
-from shared_kernel.idempotency import fingerprint, run_idempotent
+from shared_kernel.idempotency import IdempotencyRecord, fingerprint, run_idempotent
 
 router = APIRouter(prefix="/api/v1", tags=["payments"])
 
@@ -57,9 +58,9 @@ def _fp(**parts: Any) -> str:
 def _payment_response(body: dict[str, Any], status_code: int) -> JSONResponse:
     """A payment that failed because the provider was unreachable is committed (FAILED) but
     reported as 503 so clients never mistake it for success. Replays behave identically."""
-    if (
-        body.get("status") == PaymentStatus.FAILED
-        and body.get("failure_reason") == FailureReason.PROVIDER_UNAVAILABLE
+    if body.get("status") == PaymentStatus.FAILED and body.get("failure_reason") in (
+        FailureReason.PROVIDER_UNAVAILABLE,
+        FailureReason.INITIATION_ABANDONED,
     ):
         return JSONResponse(
             error_body(
@@ -71,6 +72,16 @@ def _payment_response(body: dict[str, Any], status_code: int) -> JSONResponse:
             status_code=503,
         )
     return JSONResponse(body, status_code=status_code)
+
+
+def store_idempotent_response(db: DbSession, *, scope: str, key: str, body: dict[str, Any]) -> None:
+    """Replace the stored step-1 body with the final one, so later replays of this key return the
+    redirect URL / failure instead of resuming again."""
+    db.execute(
+        update(IdempotencyRecord)
+        .where(IdempotencyRecord.scope == scope, IdempotencyRecord.key == key)
+        .values(response=body)
+    )
 
 
 def _refund_response(body: dict[str, Any], status_code: int) -> JSONResponse:
@@ -103,10 +114,7 @@ def create_customer_payment(
         table_session_id=ctx.table_session_id,
     )
 
-    def compute() -> dict[str, Any]:
-        created = svc.create_online_payment(
-            db, payer, bill_id=body.bill_id, amount_minor=body.amount_minor, tip_minor=body.tip_minor
-        )
+    def out(created: svc.CreatedPayment) -> dict[str, Any]:
         p = created.payment
         return PaymentCreatedOut(
             payment_id=p.id,
@@ -118,14 +126,25 @@ def create_customer_payment(
             failure_reason=p.failure_reason,
         ).model_dump(mode="json")
 
+    def compute() -> dict[str, Any]:
+        p = svc.begin_online_payment(
+            db, payer, bill_id=body.bill_id, amount_minor=body.amount_minor, tip_minor=body.tip_minor
+        )
+        return out(svc.CreatedPayment(p, None))
+
+    scope = f"payments.customer:{ctx.tenant_id}:{ctx.table_session_id}"
+    key = idempotency_key or ""
+    # Step 1: validate + PENDING payment + idempotency key, committed before any provider call.
     result = run_idempotent(
-        db,
-        scope=f"payments.customer:{ctx.tenant_id}:{ctx.table_session_id}",
-        key=idempotency_key or "",
-        request_fingerprint=_fp(**body.model_dump(mode="json")),
-        compute=compute,
+        db, scope=scope, key=key, request_fingerprint=_fp(**body.model_dump(mode="json")), compute=compute
     )
-    return _payment_response(result.body, result.status_code)
+    if result.replayed and result.body.get("redirect_url"):
+        return _payment_response(result.body, result.status_code)
+    db.commit()
+    # Steps 2-3 (also resumes a replayed key whose earlier attempt never finished).
+    final = out(svc.complete_online_payment(db, ctx.tenant_id, uuid.UUID(str(result.body["payment_id"]))))
+    store_idempotent_response(db, scope=scope, key=key, body=final)
+    return _payment_response(final, result.status_code)
 
 
 @router.get("/customer/payments/{payment_id}", response_model=CustomerPaymentOut)
@@ -223,7 +242,7 @@ def reconciliation(
 def reconciliation_run(
     location_id: uuid.UUID,
     body: ReconciliationRunIn,
-    ctx: Annotated[StaffContext, Depends(require_location_staff(Permission.PAYMENTS_READ))],
+    ctx: Annotated[StaffContext, Depends(require_location_staff(Permission.PAYMENTS_RECORD_MANUAL))],
     db: DbSession,
 ) -> ReconciliationRunOut:
     run, report = svc.save_reconciliation_run(db, ctx.tenant_id, ctx.location_id, body.date, ctx.actor)

@@ -9,6 +9,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from shared_kernel.events import Actor
 from shared_kernel.registry import ModuleRegistry
 
 
@@ -74,6 +75,21 @@ def assert_session_accepts_orders(
     from modules.tables.application.public_queries import assert_session_accepts_orders as impl
 
     return impl(session, tenant_id, table_session_id)
+
+
+def stop_ordering_for_bill(
+    session: Session, tenant_id: uuid.UUID, table_session_id: uuid.UUID, bill_id: uuid.UUID, actor: Actor
+) -> None:
+    """Synchronously move the session's table to PAYMENT_PENDING in the caller's transaction.
+
+    Billing calls this when it opens a bill, so no order can be accepted between "bill opened"
+    and the asynchronous bill.created consumer (an order there could be settled unbilled).
+    Callers hold the session's advisory lock; this takes the table row lock (same order as
+    ordering's submit, so no deadlock). No-op for unknown/closed sessions or non-orderable tables.
+    """
+    from modules.tables.application.public_queries import stop_ordering_for_bill as impl
+
+    impl(session, tenant_id, table_session_id, bill_id, actor)
 
 
 def register(registry: ModuleRegistry) -> None:

@@ -44,7 +44,7 @@ from modules.restaurants.public import (
     get_location_settings,
     get_location_settings_version,
 )
-from modules.tables.public import get_table_session
+from modules.tables.public import get_table_session, stop_ordering_for_bill
 from shared_kernel.audit import record_audit
 from shared_kernel.clock import utcnow
 from shared_kernel.errors import Conflict, NotFound, ValidationFailed
@@ -336,6 +336,9 @@ def create_or_get_bill(
         ),
         actor,
     )
+    # close the table to new orders now, not when bill.created is consumed: an order accepted in
+    # that gap could be left unbilled if the bill is settled before billing sees the order
+    stop_ordering_for_bill(db, tenant_id, table_session_id, bill.id, actor)
     _sync_status(db, bill, actor)  # e.g. a bill of zero-priced items is settled at once
     db.flush()
     return bill, True
@@ -363,6 +366,25 @@ def recalculate(db: Session, bill: BillModel, actor: Actor, reason: str) -> bool
             resource_id=bill.id,
             details={"reason": reason, "total_before_minor": before, "total_after_minor": bill.total_minor},
         )
+        extra = overpaid(bill.total_minor, bill.paid_minor)
+        if extra > 0 and overpaid(before, bill.paid_minor) < extra:
+            # e.g. an item was cancelled after a partial payment: money must go back to a guest
+            record_audit(
+                db,
+                tenant_id=bill.tenant_id,
+                location_id=bill.location_id,
+                actor=actor,
+                action="bill.overpayment",
+                resource_type="bill",
+                resource_id=bill.id,
+                details={
+                    "reason": reason,
+                    "overpaid_minor": extra,
+                    "total_before_minor": before,
+                    "total_after_minor": bill.total_minor,
+                    "paid_minor": bill.paid_minor,
+                },
+            )
     db.flush()
     _sync_status(db, bill, actor)
     return changed
@@ -424,30 +446,47 @@ def add_discount(
 
 
 def on_orders_changed(
-    db: Session, tenant_id: uuid.UUID, table_session_id: uuid.UUID, actor: Actor, why: str
+    db: Session,
+    tenant_id: uuid.UUID,
+    table_session_id: uuid.UUID,
+    actor: Actor,
+    why: str,
+    order_id: uuid.UUID | None = None,
 ) -> None:
-    """An order of the session was submitted/cancelled/rejected: keep an active bill in sync."""
+    """An order of the session was submitted/cancelled/rejected: keep an active bill in sync.
+
+    A SETTLED bill is an immutable snapshot and is never recalculated. A change to its orders
+    means money is now wrong (an unbilled order, or a paid order that was cancelled/rejected),
+    so it is logged and audited for a human to charge or refund."""
     bill = session_bill(db, tenant_id, table_session_id, lock=True)
     if bill is None:
         return
     if B(bill.status) in ACTIVE:
         recalculate(db, bill, actor, why)
         return
-    if why == "order.submitted":
-        # Should not happen (tables stops accepting orders once the bill exists); flag it.
-        log.warning(
-            "billing: order submitted after the bill was settled", extra={"ctx": {"bill_id": str(bill.id)}}
-        )
-        record_audit(
-            db,
-            tenant_id=bill.tenant_id,
-            location_id=bill.location_id,
-            actor=actor,
-            action="bill.order_after_settlement",
-            resource_type="bill",
-            resource_id=bill.id,
-            details={"status": bill.status},
-        )
+    action = (
+        "bill.order_after_settlement" if why == "order.submitted" else "bill.order_changed_after_settlement"
+    )
+    log.warning(
+        "billing: order changed after the bill was settled",
+        extra={"ctx": {"bill_id": str(bill.id), "change": why}},
+    )
+    record_audit(
+        db,
+        tenant_id=bill.tenant_id,
+        location_id=bill.location_id,
+        actor=actor,
+        action=action,
+        resource_type="bill",
+        resource_id=bill.id,
+        details={
+            "status": bill.status,
+            "change": why,
+            "order_id": str(order_id) if order_id else None,
+            "total_minor": bill.total_minor,
+            "paid_minor": bill.paid_minor,
+        },
+    )
 
 
 def apply_payment(db: Session, tenant_id: uuid.UUID, p: PaymentSucceededV1, actor: Actor) -> None:

@@ -11,6 +11,7 @@ from modules.tables.domain.lifecycle import ORDERABLE, SessionStatus, TableStatu
 from modules.tables.infrastructure.models import TableModel, TableSessionModel
 from modules.tables.public import TableSessionInfo
 from shared_kernel.errors import Conflict, NotFound
+from shared_kernel.events import Actor
 
 
 def _info(sess: TableSessionModel, table: TableModel) -> TableSessionInfo:
@@ -69,3 +70,22 @@ def assert_session_accepts_orders(
             details=[{"session_status": sess.status, "table_status": table.status}],
         )
     return _info(sess, table)
+
+
+def stop_ordering_for_bill(
+    session: Session,
+    tenant_id: uuid.UUID,
+    table_session_id: uuid.UUID,
+    bill_id: uuid.UUID,
+    actor: Actor,
+) -> None:
+    from modules.tables.application.services import lock_table, transition
+
+    sess = session.get(TableSessionModel, table_session_id)
+    if sess is None or sess.tenant_id != tenant_id or sess.status != SessionStatus.OPEN:
+        return
+    table = lock_table(session, tenant_id, sess.table_id)
+    if table is None or table.current_session_id != table_session_id:
+        return
+    if TableStatus(table.status) in ORDERABLE:
+        transition(session, table, TableStatus.PAYMENT_PENDING, actor, f"bill:{bill_id}")

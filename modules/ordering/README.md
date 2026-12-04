@@ -29,7 +29,7 @@ migrations/versions/          ordering_0001 (branch label "ordering")
 
 | Table | Purpose |
 |---|---|
-| `ordering_orders` | Order: number, business_date, table_session_id, table_id, table_label, source (`customer_qr`/`staff`), status, menu_version_id, currency, subtotal_minor (non-cancelled items), requires_acceptance, placed_by (actor), status_reason, version, timestamps per status (submitted/accepted/rejected/preparation_started/ready/served/completed/cancelled) |
+| `ordering_orders` | Order: number, business_date, table_session_id, table_id, table_label, source (`customer_qr`/`staff`), status, menu_version_id, currency, subtotal_minor (non-cancelled items; 0 once the order is cancelled), requires_acceptance, placed_by (actor), status_reason, version, timestamps per status (submitted/accepted/rejected/preparation_started/ready/served/completed/cancelled) |
 | `ordering_order_items` | Immutable snapshot: menu_item_id, name, quantity 1..50, base/unit/line price, tax_category, station_ids, sanitized special_instructions (≤200), status QUEUED/PREPARING/READY/CANCELLED + timestamps |
 | `ordering_item_modifiers` | Snapshot of chosen options: group id/name, option id/name, price delta |
 | `ordering_status_history` | from → to, actor, reason, details, at (item-level cancellations are recorded as same-status rows with details) |
@@ -40,11 +40,14 @@ Other tenants' or other sessions' orders return 404.
 
 ## Order number
 
-Per location, per **business day in the location's timezone** (restaurants settings). An
-atomic `INSERT … ON CONFLICT DO UPDATE SET last_value = last_value + 1 RETURNING` on
-`ordering_counters` (row-locked) gives 1, 2, 3 …, formatted zero-padded to four digits
-(`"0001"`, `"0042"`, `"12345"` past 9999). Unique per `(location_id, business_date, number)`.
-Numbers are not reused if a submit transaction rolls back after taking one (gaps are possible).
+Per location, per **business day in the location's timezone** (restaurants settings). Allocated by
+one atomic `INSERT … ON CONFLICT DO UPDATE SET last_value = last_value + 1 RETURNING` on
+`ordering_counters`, run in **its own autocommit statement** on a small dedicated pool
+(`infrastructure/counters.py`), after validation. The counter row is locked for that single
+statement only, so submits of one location are not serialized until commit (load test LT-4).
+Numbers are unique per `(location_id, business_date, number)` and increase in allocation order,
+formatted zero-padded to four digits (`"0001"`, `"12345"` past 9999). A submit that fails after
+allocating leaves a gap. Idempotent replays return the stored response (same number).
 
 ## Lifecycle
 
@@ -139,7 +142,9 @@ Emitted (payloads in `contracts.events`, via the outbox in the same transaction)
 Consumed (consumer names): `order.item_preparation_started.v1`
 (`ordering.item_preparation_started`), `order.item_ready.v1` (`ordering.item_ready`),
 `bill.settled.v1` (`ordering.complete_on_bill_settled`). All are idempotent, check current
-state, ignore unknown orders/items (logged), and never move an order backwards.
+state, ignore unknown orders/items (logged), and never move an order backwards. Kitchen events
+for REJECTED/CANCELLED orders are ignored (their items are never flipped back to
+PREPARING/READY).
 
 ## Public interface (`public.py`)
 

@@ -7,21 +7,28 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from modules.billing.application.services import Computed, allow_tips, taxes_json
-from modules.billing.domain.model import balance_due, overpaid
+from modules.billing.domain.model import MAX_REASON, balance_due, clean_reason, overpaid
 from modules.billing.infrastructure.models import BillDiscountModel, BillModel
 from modules.restaurants.public import LocationSettingsData
 from shared_kernel.schemas import ApiModel
 
-
 # ------------------------------------------------------------------ inputs
+MAX_MINOR = 10**12  # fits BIGINT with room for sums; same bound as payments
+
+
 class DiscountIn(ApiModel):
     kind: Literal["percent", "amount"]
     percent: Decimal | None = Field(None, gt=0, le=100, decimal_places=4)
-    amount_minor: int | None = Field(None, gt=0)
-    reason: str = Field(min_length=1, max_length=200)
+    amount_minor: int | None = Field(None, gt=0, le=MAX_MINOR)
+    reason: str = Field(min_length=1, max_length=MAX_REASON)
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, v: str) -> str:
+        return clean_reason(v)
 
     @model_validator(mode="after")
     def _one_value(self) -> DiscountIn:
