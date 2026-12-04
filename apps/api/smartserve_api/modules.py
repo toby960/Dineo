@@ -12,6 +12,13 @@ from shared_kernel.registry import ModuleRegistry
 ALL_MODULES: list[str] = [
     "identity",
     "restaurants",
+    "menu",
+    "tables",
+    "kitchen",
+    "tasks",
+    "payments",
+    "notifications",
+    "analytics",
 ]
 
 

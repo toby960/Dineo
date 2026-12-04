@@ -160,3 +160,23 @@ def test_channel_config_routes() -> None:
     assert cfg.max_attempts == 3
     cfg.reset()
     assert cfg.get("sms") is None
+
+
+def test_task_created_does_not_duplicate_alerts_for_already_notified_facts() -> None:
+    import uuid
+
+    from contracts.events import TaskCreatedV1
+    from modules.notifications.domain.templates import task_created
+
+    def make(kind: str) -> TaskCreatedV1:
+        return TaskCreatedV1(
+            task_id=uuid.uuid4(),
+            kind=kind,
+            table_id=None,  # type: ignore[arg-type]
+            table_session_id=None,
+            order_id=None,
+        )
+
+    for kind in ("SERVE_ORDER", "ASSIST_TABLE", "CLEAR_TABLE"):
+        assert task_created(make(kind)) == []
+    assert len(task_created(make("CLEAN_TABLE"))) == 1

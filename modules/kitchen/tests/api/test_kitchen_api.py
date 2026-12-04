@@ -110,9 +110,9 @@ def _order_tickets(
 def _events(db: Session, event_type: str, order_id: uuid.UUID) -> list[dict[str, Any]]:
     db.rollback()
     rows = db.execute(
-        select(OutboxRecord).where(
-            OutboxRecord.event_type == event_type, OutboxRecord.aggregate_id == order_id
-        )
+        select(OutboxRecord)
+        .where(OutboxRecord.event_type == event_type, OutboxRecord.aggregate_id == order_id)
+        .order_by(OutboxRecord.seq)
     ).scalars()
     out = []
     for r in rows:

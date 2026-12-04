@@ -200,7 +200,14 @@ _TASK_TITLES = {
 }
 
 
+# Kinds whose originating fact already notifies staff (order.ready, table.assistance_requested,
+# table.payment_completed): a second "task created" alert would be duplicate noise.
+_ALREADY_NOTIFIED_TASK_KINDS = frozenset({"SERVE_ORDER", "ASSIST_TABLE", "CLEAR_TABLE"})
+
+
 def task_created(p: TaskCreatedV1) -> list[NotificationDraft]:
+    if p.kind in _ALREADY_NOTIFIED_TASK_KINDS:
+        return []
     return [
         _staff(
             "TASK_CREATED",
