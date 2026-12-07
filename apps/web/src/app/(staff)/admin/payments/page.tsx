@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Button, Card, Field, Input, Modal, PageHeader, Select, StatusBadge, Table } from "@/components/ui";
+import { Alert, Button, Card, Field, Icon, Input, Modal, PageHeader, Select, StatusBadge, Table } from "@/components/ui";
 import { api, newIdempotencyKey } from "@/lib/api/client";
 import type { PaymentDetailOut, PaymentOut, PaymentPage, ReconciliationOut, SettingsOut } from "@/lib/api/types";
 import type { BillOut } from "@/lib/api/types";
@@ -10,7 +10,7 @@ import { formatMoney, parseMoney } from "@/lib/money";
 import { useStaff } from "@/lib/staff/context";
 import { humanize, initiatorLabel, paymentStatus } from "@/lib/status";
 import { useAction } from "@/lib/useAction";
-import { formatDateTime, LoadState, minorToInput, Section, todayIn, useLoad } from "../_shared";
+import { FLUSH_TABLE, formatDateTime, IconTile, LoadState, minorToInput, Section, todayIn, useLoad } from "../_shared";
 
 const PAGE = 50;
 const STATUSES = ["", "PENDING", "SUCCEEDED", "FAILED", "EXCEPTION", "PARTIALLY_REFUNDED", "REFUNDED"];
@@ -35,46 +35,51 @@ export default function PaymentsPage() {
   return (
     <div>
       <PageHeader
+        eyebrow="Money"
         title="Payments"
         subtitle="Online payments are confirmed only by verified provider webhooks."
         actions={
           can("payments.record_manual") && (
             <Button variant="secondary" onClick={() => setManual(true)}>
+              <Icon name="coins" className="h-4 w-4" />
               Record cash / terminal payment
             </Button>
           )
         }
       />
-      <div className="mb-3 flex flex-wrap items-end gap-3">
-        <Field label="Status">
-          {(id) => (
-            <Select
-              id={id}
-              className="w-56"
-              value={status}
-              onChange={(e) => {
-                setStatus(e.target.value);
-                setOffset(0);
-              }}
-            >
-              {STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s ? paymentStatus(s).label : "All statuses"}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Button variant="ghost" onClick={list.reload}>
-          Refresh
-        </Button>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-ink-200 bg-white p-4 shadow-card">
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Status">
+            {(id) => (
+              <Select
+                id={id}
+                className="w-56"
+                value={status}
+                onChange={(e) => {
+                  setStatus(e.target.value);
+                  setOffset(0);
+                }}
+              >
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s ? paymentStatus(s).label : "All statuses"}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Button variant="secondary" className="h-11" onClick={list.reload}>
+            <Icon name="refresh" className="h-4 w-4" />
+            Refresh
+          </Button>
+        </div>
       </div>
       {/* An error must not leave the previous filter's rows on screen as if they matched. */}
       {!list.data || list.error ? (
         <LoadState loading={list.loading} error={list.error} />
       ) : (
-        <>
-          <Table>
+        <div className="overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-card">
+          <Table className={FLUSH_TABLE}>
             <thead>
               <tr>
                 <th scope="col">Created</th>
@@ -89,46 +94,58 @@ export default function PaymentsPage() {
             <tbody>
               {list.data.items.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-ink-500">
-                    No payments found.
+                  <td colSpan={7} className="py-12 text-center text-ink-500">
+                    <span className="flex flex-col items-center gap-2">
+                      <IconTile icon="receipt" className="h-10 w-10" />
+                      No payments found.
+                    </span>
                   </td>
                 </tr>
               )}
               {list.data.items.map((p) => (
                 <tr key={p.payment_id}>
-                  <td className="whitespace-nowrap">{formatDateTime(p.created_at, tz)}</td>
+                  <td className="whitespace-nowrap text-ink-700">{formatDateTime(p.created_at, tz)}</td>
                   <td>
                     <StatusBadge meta={paymentStatus(p.status)} />
                   </td>
                   <td>
-                    {humanize(p.method)} <span className="text-xs text-ink-500">({p.provider})</span>
+                    <span className="flex items-center gap-2.5">
+                      <IconTile icon={p.method === "cash" ? "coins" : "card"} className="h-8 w-8" />
+                      <span className="leading-tight">
+                        <span className="block font-medium text-ink-900">{humanize(p.method)}</span>{" "}
+                        <span className="text-xs text-ink-500">({p.provider})</span>
+                      </span>
+                    </span>
                   </td>
-                  <td className="text-right">{formatMoney(p.amount_minor, p.currency)}</td>
-                  <td className="text-right">{formatMoney(p.tip_minor, p.currency)}</td>
-                  <td className="text-right">{p.refunded_minor ? formatMoney(p.refunded_minor, p.currency) : "—"}</td>
+                  <td className="text-right font-semibold text-ink-900">{formatMoney(p.amount_minor, p.currency)}</td>
+                  <td className="text-right text-ink-700">{formatMoney(p.tip_minor, p.currency)}</td>
+                  <td className="text-right text-ink-700">{p.refunded_minor ? formatMoney(p.refunded_minor, p.currency) : "—"}</td>
                   <td className="text-right">
                     <Button size="sm" variant="ghost" onClick={() => setDetailId(p.payment_id)}>
                       Details
+                      <Icon name="chevronRight" className="h-3.5 w-3.5" strokeWidth={2} />
                     </Button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </Table>
-          <div className="mt-2 flex items-center justify-between text-sm text-ink-500">
-            <span>
+          <div className="flex items-center justify-between gap-3 border-t border-ink-100 bg-ink-50/60 px-4 py-3 text-sm text-ink-500">
+            <span className="tabular">
               {list.data.total === 0 ? "0" : `${offset + 1}–${Math.min(offset + PAGE, list.data.total)}`} of {list.data.total}
             </span>
             <div className="flex gap-2">
               <Button size="sm" variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
+                <Icon name="chevronLeft" className="h-3.5 w-3.5" strokeWidth={2} />
                 Previous
               </Button>
               <Button size="sm" variant="secondary" disabled={offset + PAGE >= list.data.total} onClick={() => setOffset(offset + PAGE)}>
                 Next
+                <Icon name="chevronRight" className="h-3.5 w-3.5" strokeWidth={2} />
               </Button>
             </div>
           </div>
-        </>
+        </div>
       )}
 
       {can("payments.read") && <Reconciliation tz={tz} currency={settings.data?.settings.currency ?? "USD"} />}
@@ -188,11 +205,23 @@ function PaymentDetail({ id, tz, onClose, onChanged }: { id: string; tz?: string
       {!p ? (
         <LoadState loading={loading} error={error} />
       ) : (
-        <div className="flex flex-col gap-4 text-sm">
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3">
-            <Item label="Status">
+        <div className="flex flex-col gap-5 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-gradient-to-br from-ink-50 to-white px-5 py-4 ring-1 ring-inset ring-ink-200">
+            <div className="flex items-center gap-3">
+              <IconTile icon={p.method === "cash" ? "coins" : "card"} tone="brand" className="h-11 w-11" />
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total charged</p>
+                <p className="tabular text-2xl font-semibold tracking-[-0.02em] text-ink-900">
+                  {formatMoney(p.amount_minor + p.tip_minor, p.currency)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="sr-only">Status:</span>
               <StatusBadge meta={paymentStatus(p.status)} />
-            </Item>
+            </div>
+          </div>
+          <dl className="grid gap-x-8 sm:grid-cols-2">
             <Item label="Amount (applied to bill)">{formatMoney(p.amount_minor, p.currency)}</Item>
             <Item label="Tip">{formatMoney(p.tip_minor, p.currency)}</Item>
             <Item label="Refunded">{formatMoney(p.refunded_minor, p.currency)}</Item>
@@ -212,9 +241,12 @@ function PaymentDetail({ id, tz, onClose, onChanged }: { id: string; tz?: string
             <Item label="Failed">{p.failed_at ? `${formatDateTime(p.failed_at, tz)} (${p.failure_reason ?? "unknown"})` : "—"}</Item>
           </dl>
           <div>
-            <h3 className="mb-1 font-medium">Refunds</h3>
+            <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-500">
+              <Icon name="history" className="h-3.5 w-3.5 text-brand-600" strokeWidth={2} />
+              Refunds
+            </h3>
             {p.refunds.length === 0 ? (
-              <p className="text-ink-500">No refunds.</p>
+              <p className="rounded-xl border border-dashed border-ink-300 px-4 py-3 text-ink-500">No refunds.</p>
             ) : (
               <Table>
                 <thead>
@@ -228,13 +260,13 @@ function PaymentDetail({ id, tz, onClose, onChanged }: { id: string; tz?: string
                 <tbody>
                   {p.refunds.map((r) => (
                     <tr key={r.refund_id}>
-                      <td>{formatDateTime(r.created_at, tz)}</td>
+                      <td className="whitespace-nowrap">{formatDateTime(r.created_at, tz)}</td>
                       <td>
                         <StatusBadge meta={paymentStatus(r.status)} />
                         {r.failure_reason && <span className="ml-1 text-xs text-ink-500">{r.failure_reason}</span>}
                       </td>
-                      <td className="text-right">{formatMoney(r.amount_minor, p.currency)}</td>
-                      <td>{r.reason}</td>
+                      <td className="text-right font-semibold">{formatMoney(r.amount_minor, p.currency)}</td>
+                      <td className="[overflow-wrap:anywhere]">{r.reason}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -261,9 +293,9 @@ function PaymentDetail({ id, tz, onClose, onChanged }: { id: string; tz?: string
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div>
-      <dt className="text-xs text-ink-500">{label}</dt>
-      <dd>{children}</dd>
+    <div className="flex items-baseline justify-between gap-4 border-b border-dashed border-ink-200 py-2.5">
+      <dt className="shrink-0 text-ink-500">{label}</dt>
+      <dd className="tabular min-w-0 text-right font-medium text-ink-900 [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }
@@ -488,23 +520,24 @@ function Reconciliation({ tz, currency }: { tz?: string; currency: string }) {
   const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
   return (
-    <div className="mt-8">
+    <div className="mt-10">
       <Section
         title="Reconciliation"
-        actions={
-          <>
-            <Field label="Business date">
-              {(id) => <Input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />}
-            </Field>
-          </>
-        }
+        icon="scale"
+        card
+        description="Compare what the provider approved with what SmartServe recorded for a business date."
       >
-        <div className="mb-3 flex gap-2">
-          <Button variant="secondary" loading={action.busy === "recon"} onClick={() => void run()} disabled={!date}>
+        <div className="flex flex-col gap-4 p-5">
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Business date">
+            {(id) => <Input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />}
+          </Field>
+          <Button variant="secondary" className="h-11" loading={action.busy === "recon"} onClick={() => void run()} disabled={!date}>
+            {action.busy !== "recon" && <Icon name="scale" className="h-4 w-4" />}
             Compare provider vs internal
           </Button>
           {report && (
-            <Button variant="ghost" loading={action.busy === "save"} onClick={() => void save()}>
+            <Button variant="ghost" className="h-11" loading={action.busy === "save"} onClick={() => void save()}>
               Save run
             </Button>
           )}
@@ -519,9 +552,12 @@ function Reconciliation({ tz, currency }: { tz?: string; currency: string }) {
             </p>
             <div className="grid gap-3 md:grid-cols-2">
               {report.providers.map((pr, i) => (
-                <Card key={i} className="p-4 text-sm">
-                  <h3 className="mb-2 font-medium">Provider: {String(pr.provider)}</h3>
-                  <dl className="grid grid-cols-2 gap-1">
+                <Card key={i} className="bg-ink-50/50 p-4 text-sm shadow-none">
+                  <h3 className="mb-3 flex items-center gap-2 font-semibold text-ink-900">
+                    <Icon name="card" className="h-4 w-4 text-brand-600" />
+                    Provider: {String(pr.provider)}
+                  </h3>
+                  <dl className="tabular grid grid-cols-2 gap-x-3 gap-y-1.5">
                     <dt className="text-ink-500">Provider approved</dt>
                     <dd>
                       {num(pr.provider_approved_count)} · {formatMoney(num(pr.provider_approved_minor), currency)}
@@ -537,12 +573,15 @@ function Reconciliation({ tz, currency }: { tz?: string; currency: string }) {
                   </dl>
                 </Card>
               ))}
-              <Card className="p-4 text-sm">
-                <h3 className="mb-2 font-medium">Manual collections</h3>
+              <Card className="bg-ink-50/50 p-4 text-sm shadow-none">
+                <h3 className="mb-3 flex items-center gap-2 font-semibold text-ink-900">
+                  <Icon name="coins" className="h-4 w-4 text-brand-600" />
+                  Manual collections
+                </h3>
                 {Object.keys(report.manual_collected_minor_by_method).length === 0 ? (
                   <p className="text-ink-500">None.</p>
                 ) : (
-                  <dl className="grid grid-cols-2 gap-1">
+                  <dl className="tabular grid grid-cols-2 gap-x-3 gap-y-1.5">
                     {Object.entries(report.manual_collected_minor_by_method).map(([m, v]) => (
                       <div key={m} className="contents">
                         <dt className="text-ink-500">{humanize(m)}</dt>
@@ -582,6 +621,7 @@ function Reconciliation({ tz, currency }: { tz?: string; currency: string }) {
             )}
           </div>
         )}
+        </div>
       </Section>
     </div>
   );

@@ -1,19 +1,86 @@
 @import "tailwindcss";
 
+/*
+ * SmartServe design tokens.
+ * Warm "ember" brand on warm-stone neutrals; a deep charcoal for chrome (staff sidebar,
+ * guest hero). Every text/background pair used by the kit meets WCAG AA (4.5:1).
+ */
 @theme {
-  --color-brand-50: #fff7ed;
-  --color-brand-100: #ffedd5;
-  --color-brand-500: #ea580c;
-  --color-brand-600: #c2410c;
-  --color-brand-700: #9a3412;
+  --color-brand-50: #fdf6f1;
+  --color-brand-100: #fbe8db;
+  --color-brand-200: #f6ccb1;
+  --color-brand-300: #efa47c;
+  --color-brand-400: #e57f4d;
+  --color-brand-500: #d9622c;
+  --color-brand-600: #b8481b;
+  --color-brand-700: #933817;
+  --color-brand-800: #752f17;
+  --color-brand-900: #5f2815;
+
+  --color-gold-300: #e8cf9a;
+  --color-gold-400: #d9b46a;
+  --color-gold-500: #c39a48;
+
+  --color-ink-950: #100e0c;
   --color-ink-900: #1c1917;
+  --color-ink-800: #292524;
   --color-ink-700: #44403c;
-  --color-ink-500: #78716c;
-  --color-ink-300: #d6d3d1;
-  --color-ink-100: #f5f5f4;
-  --color-ink-50: #fafaf9;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+  --color-ink-600: #57534e;
+  --color-ink-500: #6f6862;
+  --color-ink-400: #a8a29e;
+  --color-ink-300: #d9d5d1;
+  --color-ink-200: #e8e5e1;
+  --color-ink-100: #f3f1ee;
+  --color-ink-50: #faf9f7;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, "Times New Roman", serif;
+
+  --shadow-xs: 0 1px 2px 0 rgb(28 25 23 / 0.05);
+  --shadow-card: 0 1px 2px rgb(28 25 23 / 0.04), 0 2px 8px -2px rgb(28 25 23 / 0.06);
+  --shadow-lift: 0 2px 4px rgb(28 25 23 / 0.04), 0 12px 32px -8px rgb(28 25 23 / 0.16);
+  --shadow-glow: 0 8px 24px -6px rgb(184 72 27 / 0.45);
+
+  --animate-fade-up: fade-up 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop: pop 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-pulse-ring: pulse-ring 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+
+  /* Motion only, never opacity: text must keep full contrast at every frame (axe, low-end screens). */
+  @keyframes fade-up {
+    from {
+      transform: translateY(6px);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes pop {
+    from {
+      transform: scale(0.97);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: -200% 0;
+    }
+    to {
+      background-position: 200% 0;
+    }
+  }
+  @keyframes pulse-ring {
+    0% {
+      box-shadow: 0 0 0 0 currentColor;
+    }
+    70%,
+    100% {
+      box-shadow: 0 0 0 6px transparent;
+    }
+  }
 }
 
 html,
@@ -21,12 +88,40 @@ body {
   background: var(--color-ink-50);
   color: var(--color-ink-900);
   font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Prices, timers and counts line up in columns. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: var(--color-brand-200);
+  color: var(--color-ink-900);
 }
 
 :focus-visible {
   outline: 2px solid var(--color-brand-500);
   outline-offset: 2px;
+}
+
+dialog[open] {
+  animation: var(--animate-pop);
+}
+dialog::backdrop {
+  backdrop-filter: blur(3px);
+}
+
+/* Thin, unobtrusive scrollbars for horizontally scrolling rails (nav, category chips). */
+.scroll-rail {
+  scrollbar-width: none;
+}
+.scroll-rail::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

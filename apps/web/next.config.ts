@@ -10,6 +10,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // The floating dev-tools button overlaps the UI and its label ("…Dev Tools") collides with form labels in tests.
+  devIndicators: false,
   // Live operational UI: data is fetched client-side and refreshed via SSE hints.
   cacheComponents: false,
   // SSE (text/event-stream) is proxied through /api/*; gzip buffers the stream so

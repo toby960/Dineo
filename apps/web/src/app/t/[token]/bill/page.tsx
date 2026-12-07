@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, ConfirmDialog, Input, Segmented, Spinner, StatusBadge } from "@/components/ui";
+import { Alert, Button, ConfirmDialog, Icon, Input, Segmented, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { api, ApiError } from "@/lib/api/client";
 import type { CustomerBillOut as BillOut, PaymentCreatedOut, SplitOut } from "@/lib/api/types";
 import { balanceDue } from "@/lib/billing";
@@ -61,8 +61,8 @@ export default function BillPage() {
     if (q.error) {
       const c = customerError(q.error);
       return (
-        <div className="flex flex-col gap-3">
-          <h1 className="text-lg font-semibold">Bill</h1>
+        <div className="flex flex-col gap-4">
+          <h1 className="font-display text-[1.75rem] font-semibold tracking-[-0.02em] text-ink-900">Bill</h1>
           <Alert tone="warning">
             <strong>{c.title}.</strong> {c.message}
           </Alert>
@@ -73,16 +73,19 @@ export default function BillPage() {
       );
     }
     return (
-      <div className="flex justify-center py-16">
-        <Spinner />
+      <div className="flex flex-col gap-4">
+        <div className="flex justify-center text-brand-600">
+          <Spinner />
+        </div>
+        <Skeleton className="h-72 w-full rounded-2xl" />
       </div>
     );
   }
 
   if (q.data.kind === "unavailable") {
     return (
-      <div className="flex flex-col gap-3">
-        <h1 className="text-lg font-semibold">Bill</h1>
+      <div className="flex flex-col gap-4">
+        <h1 className="font-display text-[1.75rem] font-semibold tracking-[-0.02em] text-ink-900">Bill</h1>
         <Alert tone="info">The bill isn&apos;t available online right now. Please ask a member of staff when you&apos;re ready to pay.</Alert>
       </div>
     );
@@ -91,10 +94,17 @@ export default function BillPage() {
   const { bill } = q.data;
   const isPreview = q.data.kind === "preview";
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">{isPreview ? "Bill preview" : "Your bill"}</h1>
-        {!isPreview && bill.status && <StatusBadge meta={billStatus(bill.status)} />}
+    <div className="flex flex-col gap-5">
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand-700">{isPreview ? "Running total" : "Ready to settle"}</p>
+          <h1 className="mt-1 font-display text-[1.75rem] font-semibold tracking-[-0.02em] text-ink-900">{isPreview ? "Bill preview" : "Your bill"}</h1>
+        </div>
+        {!isPreview && bill.status && (
+          <div className="pb-1.5">
+            <StatusBadge meta={billStatus(bill.status)} />
+          </div>
+        )}
       </div>
       <BillSummary bill={bill} />
       {isPreview ? (
@@ -102,8 +112,12 @@ export default function BillPage() {
           <Alert tone="info">Nothing to pay yet — your bill will appear here once you&apos;ve ordered.</Alert>
         ) : (
           <>
-            <p className="text-sm text-ink-700">When you&apos;re finished, request the bill to pay from your phone.</p>
-            <Button size="lg" onClick={() => setConfirmOpen(true)}>
+            <p className="flex items-start gap-2 text-sm text-ink-700">
+              <Icon name="info" className="mt-0.5 h-4 w-4 text-ink-500" />
+              When you&apos;re finished, request the bill to pay from your phone.
+            </p>
+            <Button size="lg" className="h-14 rounded-2xl shadow-glow" onClick={() => setConfirmOpen(true)}>
+              <Icon name="receipt" className="h-5 w-5" />
               Request bill
             </Button>
           </>
@@ -140,39 +154,57 @@ export default function BillPage() {
 
 function Row({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className={clsx("flex justify-between gap-2", strong ? "text-base font-semibold" : "text-sm text-ink-700")}>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
+    <div className={clsx("flex items-baseline justify-between gap-3", strong ? "text-ink-900" : "text-sm text-ink-600")}>
+      <dt className={clsx(strong && "text-sm font-semibold uppercase tracking-wider")}>{label}</dt>
+      <dd className={clsx("tabular", strong ? "font-display text-2xl font-semibold tracking-[-0.02em]" : "font-medium text-ink-800")}>{value}</dd>
     </div>
   );
 }
 
 function BillSummary({ bill }: { bill: BillOut }) {
+  const { session } = useCustomer();
   const m = (v: number) => formatMoney(v, bill.currency);
+  const paid = (bill.paid_minor ?? 0) > 0;
   return (
-    <div className="rounded-xl border border-ink-300/70 bg-white p-3 shadow-sm">
-      <ul className="flex flex-col gap-1 border-b border-ink-100 pb-2 text-sm">
+    <div className="relative overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-card">
+      <div aria-hidden="true" className="h-1.5 bg-gradient-to-r from-brand-700 via-brand-500 to-gold-400" />
+      <div className="flex items-center gap-3 px-5 pb-3 pt-4">
+        <span aria-hidden="true" className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-ink-900 text-gold-300">
+          <Icon name="receipt" className="h-5 w-5" />
+        </span>
+        <div className="min-w-0">
+          <p className="truncate font-display text-base font-semibold text-ink-900">{session.location_name}</p>
+          <p className="text-xs text-ink-500">Itemised receipt</p>
+        </div>
+      </div>
+      <ul className="tabular mx-5 flex flex-col gap-2.5 border-y border-dashed border-ink-300 py-3.5 text-sm">
         {bill.lines.map((l, i) => (
-          <li key={l.order_item_id ?? i} className="flex justify-between gap-2">
-            <span>
-              {l.quantity}× {l.name}
+          <li key={l.order_item_id ?? i} className="flex justify-between gap-3">
+            <span className="min-w-0 text-ink-900">
+              <span className="font-semibold text-ink-600">{l.quantity}×</span> {l.name}
               {l.modifiers && l.modifiers.length > 0 && (
                 <span className="block text-xs text-ink-500">{l.modifiers.map((x) => x.name).join(", ")}</span>
               )}
             </span>
-            <span className="shrink-0">{m(l.line_total_minor)}</span>
+            <span className="shrink-0 font-medium text-ink-900">{m(l.line_total_minor)}</span>
           </li>
         ))}
+        {bill.lines.length === 0 && <li className="text-ink-500">No items yet</li>}
       </ul>
-      <dl className="flex flex-col gap-1 pt-2">
+      <dl className="flex flex-col gap-1.5 px-5 pb-4 pt-3.5">
         <Row label="Subtotal" value={m(bill.subtotal_minor)} />
         {bill.discount_minor > 0 && <Row label="Discount" value={`−${m(bill.discount_minor)}`} />}
         {bill.service_charge_minor > 0 && <Row label="Service charge" value={m(bill.service_charge_minor)} />}
         <Row label={bill.tax_included ? "Tax (included)" : "Tax"} value={m(bill.tax_minor)} />
+        <div className="my-1.5 border-t border-dashed border-ink-300" />
         <Row label="Total" value={m(bill.total_minor)} strong />
-        {(bill.paid_minor ?? 0) > 0 && <Row label="Paid so far" value={m(bill.paid_minor ?? 0)} />}
-        {(bill.paid_minor ?? 0) > 0 && <Row label="Balance due" value={m(balanceDue(bill))} strong />}
+        {paid && <Row label="Paid so far" value={m(bill.paid_minor ?? 0)} />}
+        {paid && <Row label="Balance due" value={m(balanceDue(bill))} strong />}
       </dl>
+      <div
+        aria-hidden="true"
+        className="h-3 bg-[radial-gradient(circle_at_8px_12px,var(--color-ink-50)_6px,transparent_6.5px)] bg-[length:16px_12px] bg-repeat-x"
+      />
     </div>
   );
 }
@@ -256,8 +288,8 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
   return (
     <div className="flex flex-col gap-4">
       {splitAllowed && (
-        <section aria-labelledby="split-h" className="flex flex-col gap-2">
-          <h2 id="split-h" className="font-medium">
+        <section aria-labelledby="split-h" className="flex flex-col gap-2.5">
+          <h2 id="split-h" className="font-semibold tracking-[-0.01em] text-ink-900">
             How would you like to pay?
           </h2>
           <Segmented
@@ -270,10 +302,10 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
             ]}
           />
           {mode === "split" && (
-            <div className="flex flex-col gap-2 rounded-xl bg-white p-3">
+            <div className="flex flex-col gap-3 rounded-2xl border border-ink-200 bg-white p-4 shadow-card">
               <div className="flex items-end gap-2">
                 <div className="flex flex-col gap-1">
-                  <label htmlFor="parts" className="text-sm font-medium">
+                  <label htmlFor="parts" className="text-[13px] font-semibold text-ink-700">
                     Number of people
                   </label>
                   <Input
@@ -295,10 +327,16 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
                 <fieldset className="flex flex-col gap-1">
                   <legend className="mb-1 text-sm text-ink-700">Choose the share you&apos;re paying</legend>
                   {split.allocations.map((a, i) => (
-                    <label key={a.part ?? i} className="flex min-h-11 items-center gap-3 rounded-lg border border-ink-300 px-3">
-                      <input type="radio" name="share" checked={part === i} onChange={() => setPart(i)} className="accent-brand-600" />
-                      <span className="flex-1 text-sm">Share {i + 1}</span>
-                      <span className="text-sm font-medium">{m(a.amount_minor)}</span>
+                    <label
+                      key={a.part ?? i}
+                      className={clsx(
+                        "flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3.5 transition-all",
+                        part === i ? "border-brand-500 bg-brand-50 ring-2 ring-brand-500/15" : "border-ink-200 bg-white hover:border-ink-300",
+                      )}
+                    >
+                      <input type="radio" name="share" checked={part === i} onChange={() => setPart(i)} className="h-[18px] w-[18px] accent-brand-600" />
+                      <span className={clsx("flex-1 text-sm", part === i ? "font-semibold text-ink-900" : "text-ink-800")}>Share {i + 1}</span>
+                      <span className="tabular text-sm font-semibold text-ink-900">{m(a.amount_minor)}</span>
                     </label>
                   ))}
                 </fieldset>
@@ -309,23 +347,46 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
       )}
 
       {allowTips && (
-        <section aria-labelledby="tip-h" className="flex flex-col gap-2">
-          <h2 id="tip-h" className="font-medium">
+        <section aria-labelledby="tip-h" className="flex flex-col gap-2.5">
+          <h2 id="tip-h" className="font-semibold tracking-[-0.01em] text-ink-900">
             Add a tip? <span className="text-sm font-normal text-ink-500">(optional)</span>
           </h2>
-          <Segmented
-            label="Tip"
-            value={tipChoice}
-            onChange={setTipChoice}
-            options={[
-              { value: "none", label: "No tip" },
-              ...tipOptions.map((p) => ({ value: String(p), label: `${p}%` })),
-              ...(allowCustomTip ? [{ value: "custom", label: "Custom" }] : []),
-            ]}
-          />
+          <div
+            role="group"
+            aria-label="Tip"
+            className="grid gap-2"
+            style={{ gridTemplateColumns: `repeat(${tipOptions.length + 1 + (allowCustomTip ? 1 : 0)}, minmax(0, 1fr))` }}
+          >
+            {[
+              { value: "none", label: "No tip", hint: "—" },
+              ...tipOptions.map((p) => ({ value: String(p), label: `${p}%`, hint: m(tipFor(amount, p)) })),
+              ...(allowCustomTip ? [{ value: "custom", label: "Custom", hint: "Amount" }] : []),
+            ].map((o) => {
+              const on = tipChoice === o.value;
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setTipChoice(o.value)}
+                  className={clsx(
+                    "flex min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border px-1 py-2 transition-all active:scale-[0.98]",
+                    on
+                      ? "border-ink-900 bg-ink-900 text-white shadow-lift"
+                      : "border-ink-200 bg-white text-ink-900 shadow-xs hover:-translate-y-0.5 hover:border-ink-300",
+                  )}
+                >
+                  <span className="text-sm font-semibold">{o.label}</span>
+                  <span aria-hidden="true" className={clsx("tabular max-w-full truncate text-[11px] font-medium", on ? "text-ink-300" : "text-ink-500")}>
+                    {o.hint}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
           {tipChoice === "custom" && (
             <div className="flex flex-col gap-1">
-              <label htmlFor="custom-tip" className="text-sm font-medium">
+              <label htmlFor="custom-tip" className="text-[13px] font-semibold text-ink-700">
                 Tip amount
               </label>
               <Input
@@ -343,22 +404,26 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
         </section>
       )}
 
-      <dl className="flex flex-col gap-1 rounded-xl bg-white p-3">
+      <dl className="flex flex-col gap-1.5 rounded-2xl border border-ink-200 bg-white p-4 shadow-card">
         <Row label="Amount" value={m(amount)} />
         {tip > 0 && <Row label="Tip" value={m(tip)} />}
+        <div className="my-1 border-t border-dashed border-ink-300" />
         <Row label="You pay" value={m(amount + tip)} strong />
       </dl>
 
       <div aria-live="assertive">{error && <Alert>{error}</Alert>}</div>
       <Button
         size="lg"
+        className="tabular h-14 rounded-2xl text-base shadow-glow"
         onClick={() => void pay()}
         loading={paying}
         disabled={amount <= 0 || customInvalid || (mode === "split" && !split)}
       >
+        {!paying && <Icon name="lock" className="h-[18px] w-[18px]" />}
         Pay {m(amount + tip)}
       </Button>
-      <p className="text-center text-xs text-ink-500">
+      <p className="flex items-start justify-center gap-1.5 px-2 text-xs text-ink-500">
+        <Icon name="shield" className="mt-px h-3.5 w-3.5 shrink-0" />
         You&apos;ll be taken to our secure payment provider. We never see or store your card details.
       </p>
     </div>

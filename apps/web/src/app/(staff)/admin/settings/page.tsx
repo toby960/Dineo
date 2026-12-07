@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Button, Card, Checkbox, Field, Input, PageHeader, Select } from "@/components/ui";
+import { Alert, Button, Card, Checkbox, Field, Icon, type IconName, Input, PageHeader, Select } from "@/components/ui";
 import { api, ApiError } from "@/lib/api/client";
 import type { LocationSettings, LocationSettingsInput, SettingsOut } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
 import { useStaff } from "@/lib/staff/context";
-import { detailText, LoadState, useLoad } from "../_shared";
+import { detailText, IconTile, LoadState, useLoad } from "../_shared";
 
 interface Profile {
   display_name: string;
@@ -24,7 +24,7 @@ export default function SettingsPage() {
   if (!data) {
     return (
       <div>
-        <PageHeader title="Settings" />
+        <PageHeader eyebrow="Location" title="Settings" />
         <LoadState loading={loading} error={error} />
       </div>
     );
@@ -32,7 +32,7 @@ export default function SettingsPage() {
   // key forces the form to re-initialise from the server copy after save/reload.
   return (
     <div>
-      <PageHeader title="Settings" subtitle={`${location.name} · settings version ${data.version}`} />
+      <PageHeader eyebrow="Location" title="Settings" subtitle={`${location.name} · settings version ${data.version}`} />
       {savedVersion === data.version && (
         <div className="mb-4">
           <Alert tone="success">Settings saved. New orders and bills use them from now on.</Alert>
@@ -118,7 +118,7 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
   }
 
   return (
-    <form onSubmit={save} noValidate className="flex flex-col gap-4">
+    <form onSubmit={save} noValidate className="flex flex-col gap-5">
       {conflict && (
         <Alert tone="warning">
           Someone else changed these settings since you opened the page.{" "}
@@ -129,163 +129,184 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
         </Alert>
       )}
 
-      <Card className="grid gap-4 p-5 sm:grid-cols-3">
-        <h2 className="text-base font-semibold sm:col-span-3">Region</h2>
-        <Field label="Currency (ISO code)" hint="Changing currency affects new menu publications">
-          {(id) => <Input id={id} value={s.currency} maxLength={3} onChange={(e) => set("currency", e.target.value.toUpperCase())} />}
-        </Field>
-        <Field label="Timezone" hint="IANA name, e.g. America/New_York">
-          {(id) => <Input id={id} value={s.timezone} onChange={(e) => set("timezone", e.target.value)} />}
-        </Field>
-        <Field label="Locale">{(id) => <Input id={id} value={s.locale} onChange={(e) => set("locale", e.target.value)} />}</Field>
-      </Card>
+      <Group icon="globe" title="Region" description="Currency, timezone and locale used for prices, business dates and receipts.">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Currency (ISO code)" hint="Changing currency affects new menu publications">
+            {(id) => <Input id={id} value={s.currency} maxLength={3} onChange={(e) => set("currency", e.target.value.toUpperCase())} />}
+          </Field>
+          <Field label="Timezone" hint="IANA name, e.g. America/New_York">
+            {(id) => <Input id={id} value={s.timezone} onChange={(e) => set("timezone", e.target.value)} />}
+          </Field>
+          <Field label="Locale">{(id) => <Input id={id} value={s.locale} onChange={(e) => set("locale", e.target.value)} />}</Field>
+        </div>
+      </Group>
 
-      <Card className="flex flex-col gap-4 p-5">
-        <h2 className="text-base font-semibold">Tax & service charge</h2>
-        <Checkbox
-          label="Menu prices include tax"
-          description="If ticked, tax is the included portion of each price rather than added on top."
-          checked={s.prices_include_tax}
-          onChange={(e) => set("prices_include_tax", e.target.checked)}
-        />
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-sm font-medium text-ink-700">Tax rates (a “standard” category is required)</legend>
-          {taxRates.map((t, i) => (
-            <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_2fr_1fr_auto]">
-              <Field label="Category" error={taxErrors[i]?.startsWith("Category") ? taxErrors[i] : null}>
-                {(id) => (
-                  <Input
-                    id={id}
-                    value={t.category}
-                    onChange={(e) => set("tax_rates", taxRates.map((x, j) => (j === i ? { ...x, category: e.target.value } : x)))}
-                  />
-                )}
-              </Field>
-              <Field label="Name" error={taxErrors[i] === "Name required" ? taxErrors[i] : null}>
-                {(id) => (
-                  <Input id={id} value={t.name} onChange={(e) => set("tax_rates", taxRates.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-                )}
-              </Field>
-              <Field label="Percent" error={taxErrors[i]?.startsWith("Percent") ? taxErrors[i] : null}>
-                {(id) => (
-                  <Input
-                    id={id}
-                    inputMode="decimal"
-                    value={String(t.percent)}
-                    onChange={(e) => set("tax_rates", taxRates.map((x, j) => (j === i ? { ...x, percent: e.target.value } : x)))}
-                  />
-                )}
-              </Field>
+      <Group icon="percent" title="Tax & service charge" description="How tax and service charge are calculated on every bill.">
+        <div className="flex flex-col gap-5">
+          <Checkbox
+            label="Menu prices include tax"
+            description="If ticked, tax is the included portion of each price rather than added on top."
+            checked={s.prices_include_tax}
+            onChange={(e) => set("prices_include_tax", e.target.checked)}
+            className={toggleTile}
+          />
+          <fieldset className="flex flex-col gap-3">
+            <legend className="mb-2 text-[13px] font-semibold text-ink-700">Tax rates (a “standard” category is required)</legend>
+            {taxRates.map((t, i) => (
+              <div key={i} className="grid items-end gap-3 rounded-xl border border-ink-200 bg-ink-50/50 p-3 sm:grid-cols-[1fr_2fr_1fr_auto]">
+                <Field label="Category" error={taxErrors[i]?.startsWith("Category") ? taxErrors[i] : null}>
+                  {(id) => (
+                    <Input
+                      id={id}
+                      value={t.category}
+                      onChange={(e) => set("tax_rates", taxRates.map((x, j) => (j === i ? { ...x, category: e.target.value } : x)))}
+                    />
+                  )}
+                </Field>
+                <Field label="Name" error={taxErrors[i] === "Name required" ? taxErrors[i] : null}>
+                  {(id) => (
+                    <Input id={id} value={t.name} onChange={(e) => set("tax_rates", taxRates.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                  )}
+                </Field>
+                <Field label="Percent" error={taxErrors[i]?.startsWith("Percent") ? taxErrors[i] : null}>
+                  {(id) => (
+                    <Input
+                      id={id}
+                      inputMode="decimal"
+                      className="tabular"
+                      value={String(t.percent)}
+                      onChange={(e) => set("tax_rates", taxRates.map((x, j) => (j === i ? { ...x, percent: e.target.value } : x)))}
+                    />
+                  )}
+                </Field>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-11 hover:bg-red-50 hover:text-red-700"
+                  disabled={t.category === "standard" && taxRates.filter((x) => x.category === "standard").length === 1}
+                  onClick={() => set("tax_rates", taxRates.filter((_, j) => j !== i))}
+                  aria-label={`Remove tax rate ${t.name || i + 1}`}
+                >
+                  <Icon name="trash" className="h-4 w-4" />
+                  Remove
+                </Button>
+              </div>
+            ))}
+            {missingStandard && <p className="text-xs text-red-700">Add a tax rate with category “standard”.</p>}
+            <div>
               <Button
                 type="button"
-                variant="ghost"
-                disabled={t.category === "standard" && taxRates.filter((x) => x.category === "standard").length === 1}
-                onClick={() => set("tax_rates", taxRates.filter((_, j) => j !== i))}
-                aria-label={`Remove tax rate ${t.name || i + 1}`}
+                size="sm"
+                variant="secondary"
+                onClick={() => set("tax_rates", [...taxRates, { category: taxRates.length ? "" : "standard", name: "", percent: "0" }])}
               >
-                Remove
+                <Icon name="plus" className="h-3.5 w-3.5" strokeWidth={2.25} />
+                Add tax rate
               </Button>
             </div>
-          ))}
-          {missingStandard && <p className="text-xs text-red-700">Add a tax rate with category “standard”.</p>}
-          <div>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => set("tax_rates", [...taxRates, { category: taxRates.length ? "" : "standard", name: "", percent: "0" }])}
-            >
-              Add tax rate
-            </Button>
+          </fieldset>
+          <div className="grid items-start gap-4 sm:grid-cols-2">
+            <Field label="Service charge (%)" error={scError}>
+              {(id) => (
+                <Input
+                  id={id}
+                  inputMode="decimal"
+                  className="tabular"
+                  value={String(s.service_charge_percent)}
+                  onChange={(e) => set("service_charge_percent", e.target.value)}
+                />
+              )}
+            </Field>
+            <div className="sm:pt-6">
+              <Checkbox
+                label="Service charge is taxable"
+                checked={s.service_charge_taxable}
+                onChange={(e) => set("service_charge_taxable", e.target.checked)}
+                className={toggleTile}
+              />
+            </div>
           </div>
-        </fieldset>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Service charge (%)" error={scError}>
+        </div>
+      </Group>
+
+      <Group icon="card" title="Tips & payment" description="What guests are offered at checkout and when they pay.">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Field label="Tip options (%)" hint="Up to 5, comma separated, e.g. 10, 15, 20" error={tipError}>
+            {(id) => <Input id={id} value={tips} onChange={(e) => setTips(e.target.value)} />}
+          </Field>
+          <div className="sm:pt-6">
+            <Checkbox label="Allow a custom tip amount" checked={s.allow_custom_tip} onChange={(e) => set("allow_custom_tip", e.target.checked)} className={toggleTile} />
+          </div>
+          <Field label="Payment timing" hint={s.payment_timing === "before_preparation" ? "Pay-before-preparation is not supported in Release 1: orders will be refused." : undefined}>
             {(id) => (
-              <Input id={id} inputMode="decimal" value={String(s.service_charge_percent)} onChange={(e) => set("service_charge_percent", e.target.value)} />
+              <Select id={id} value={s.payment_timing} onChange={(e) => set("payment_timing", e.target.value as LocationSettings["payment_timing"])}>
+                <option value="after_dining">After dining</option>
+                <option value="before_preparation">Before preparation (not supported yet)</option>
+              </Select>
             )}
           </Field>
-          <div className="pt-6">
-            <Checkbox label="Service charge is taxable" checked={s.service_charge_taxable} onChange={(e) => set("service_charge_taxable", e.target.checked)} />
-          </div>
+          <Field label="Split bill">
+            {(id) => (
+              <Select id={id} value={s.split_bill_policy} onChange={(e) => set("split_bill_policy", e.target.value as LocationSettings["split_bill_policy"])}>
+                <option value="equal_and_amount">Allowed (equal parts or amount)</option>
+                <option value="disabled">Disabled</option>
+              </Select>
+            )}
+          </Field>
         </div>
-      </Card>
+      </Group>
 
-      <Card className="grid gap-4 p-5 sm:grid-cols-2">
-        <h2 className="text-base font-semibold sm:col-span-2">Tips & payment</h2>
-        <Field label="Tip options (%)" hint="Up to 5, comma separated, e.g. 10, 15, 20" error={tipError}>
-          {(id) => <Input id={id} value={tips} onChange={(e) => setTips(e.target.value)} />}
-        </Field>
-        <div className="pt-6">
-          <Checkbox label="Allow a custom tip amount" checked={s.allow_custom_tip} onChange={(e) => set("allow_custom_tip", e.target.checked)} />
-        </div>
-        <Field label="Payment timing" hint={s.payment_timing === "before_preparation" ? "Pay-before-preparation is not supported in Release 1: orders will be refused." : undefined}>
-          {(id) => (
-            <Select id={id} value={s.payment_timing} onChange={(e) => set("payment_timing", e.target.value as LocationSettings["payment_timing"])}>
-              <option value="after_dining">After dining</option>
-              <option value="before_preparation">Before preparation (not supported yet)</option>
-            </Select>
-          )}
-        </Field>
-        <Field label="Split bill">
-          {(id) => (
-            <Select id={id} value={s.split_bill_policy} onChange={(e) => set("split_bill_policy", e.target.value as LocationSettings["split_bill_policy"])}>
-              <option value="equal_and_amount">Allowed (equal parts or amount)</option>
-              <option value="disabled">Disabled</option>
-            </Select>
-          )}
-        </Field>
-      </Card>
-
-      <Card className="grid gap-4 p-5 sm:grid-cols-2">
-        <h2 className="text-base font-semibold sm:col-span-2">Ordering & tables</h2>
-        <Field label="Order acceptance">
-          {(id) => (
-            <Select id={id} value={s.order_acceptance} onChange={(e) => set("order_acceptance", e.target.value as LocationSettings["order_acceptance"])}>
-              <option value="auto">Automatic — orders go straight to the kitchen</option>
-              <option value="manual">Manual — staff accept each order first</option>
-            </Select>
-          )}
-        </Field>
-        <Field label="Guest cancel window (seconds)" hint="0–3600; guests can cancel only before preparation starts">
-          {(id) => (
-            <Input
-              id={id}
-              type="number"
-              min={0}
-              max={3600}
-              value={s.customer_cancel_window_seconds}
-              onChange={(e) => set("customer_cancel_window_seconds", Number(e.target.value))}
-            />
-          )}
-        </Field>
-        <Field label="Table session idle timeout (minutes)" hint="15–1440">
-          {(id) => (
-            <Input
-              id={id}
-              type="number"
-              min={15}
-              max={1440}
-              value={s.table_session_idle_timeout_minutes}
-              onChange={(e) => set("table_session_idle_timeout_minutes", Number(e.target.value))}
-            />
-          )}
-        </Field>
-        <div className="flex flex-col gap-3 pt-6">
+      <Group icon="floor" title="Ordering & tables" description="How orders reach the kitchen and how table sessions behave.">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Field label="Order acceptance">
+            {(id) => (
+              <Select id={id} value={s.order_acceptance} onChange={(e) => set("order_acceptance", e.target.value as LocationSettings["order_acceptance"])}>
+                <option value="auto">Automatic — orders go straight to the kitchen</option>
+                <option value="manual">Manual — staff accept each order first</option>
+              </Select>
+            )}
+          </Field>
+          <Field label="Guest cancel window (seconds)" hint="0–3600; guests can cancel only before preparation starts">
+            {(id) => (
+              <Input
+                id={id}
+                type="number"
+                min={0}
+                max={3600}
+                value={s.customer_cancel_window_seconds}
+                onChange={(e) => set("customer_cancel_window_seconds", Number(e.target.value))}
+              />
+            )}
+          </Field>
+          <Field label="Table session idle timeout (minutes)" hint="15–1440">
+            {(id) => (
+              <Input
+                id={id}
+                type="number"
+                min={15}
+                max={1440}
+                value={s.table_session_idle_timeout_minutes}
+                onChange={(e) => set("table_session_idle_timeout_minutes", Number(e.target.value))}
+              />
+            )}
+          </Field>
+          <div className="hidden sm:block" />
           <Checkbox
             label="Shared table sessions"
             description="Several phones at one table share the same order and bill."
             checked={s.shared_table_sessions}
             onChange={(e) => set("shared_table_sessions", e.target.checked)}
+            className={toggleTile}
           />
           <Checkbox
             label="Table becomes available after cleaning"
             description="Otherwise staff mark it available manually."
             checked={s.auto_available_after_cleaning}
             onChange={(e) => set("auto_available_after_cleaning", e.target.checked)}
+            className={toggleTile}
           />
         </div>
-      </Card>
+      </Group>
 
       {error && (
         <Alert>
@@ -299,8 +320,13 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
           )}
         </Alert>
       )}
-      <div className="flex justify-end">
+      <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink-200 bg-white/90 px-4 py-3 shadow-lift backdrop-blur-md sm:px-5">
+        <p className="flex items-center gap-2 text-sm text-ink-600">
+          <Icon name={invalid ? "alert" : "info"} className={invalid ? "h-4 w-4 text-red-600" : "h-4 w-4 text-ink-500"} />
+          {invalid ? "Fix the highlighted fields to save." : "New orders and bills use saved settings."}
+        </p>
         <Button type="submit" loading={busy} disabled={invalid}>
+          {!busy && <Icon name="check" className="h-4 w-4" strokeWidth={2.25} />}
           Save settings
         </Button>
       </div>
@@ -335,26 +361,46 @@ function ProfileFields({ initial }: { initial: Profile | null }) {
   }
 
   return (
-    <Card className="mt-6 p-5">
-      <form onSubmit={save} noValidate className="grid gap-4 sm:grid-cols-2">
-        <h2 className="text-base font-semibold sm:col-span-2">Restaurant profile</h2>
-        <Field label="Display name">{(id) => <Input id={id} value={p.display_name} onChange={(e) => setP({ ...p, display_name: e.target.value })} />}</Field>
-        <Field label="Contact phone">{(id) => <Input id={id} value={p.contact_phone} onChange={(e) => setP({ ...p, contact_phone: e.target.value })} />}</Field>
-        <Field label="Contact email">
-          {(id) => <Input id={id} type="email" value={p.contact_email} onChange={(e) => setP({ ...p, contact_email: e.target.value })} />}
-        </Field>
-        <Field label="Description">{(id) => <Input id={id} value={p.description} onChange={(e) => setP({ ...p, description: e.target.value })} />}</Field>
-        {msg && (
-          <div className="sm:col-span-2">
-            <Alert tone={msg.ok ? "success" : "danger"}>{msg.text}</Alert>
+    <form onSubmit={save} noValidate className="mt-8">
+      <Group icon="store" title="Restaurant profile" description="Your restaurant’s name and contact details, shared by all locations.">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Field label="Display name">{(id) => <Input id={id} value={p.display_name} onChange={(e) => setP({ ...p, display_name: e.target.value })} />}</Field>
+          <Field label="Contact phone">{(id) => <Input id={id} value={p.contact_phone} onChange={(e) => setP({ ...p, contact_phone: e.target.value })} />}</Field>
+          <Field label="Contact email">
+            {(id) => <Input id={id} type="email" value={p.contact_email} onChange={(e) => setP({ ...p, contact_email: e.target.value })} />}
+          </Field>
+          <Field label="Description">{(id) => <Input id={id} value={p.description} onChange={(e) => setP({ ...p, description: e.target.value })} />}</Field>
+          {msg && (
+            <div className="sm:col-span-2">
+              <Alert tone={msg.ok ? "success" : "danger"}>{msg.text}</Alert>
+            </div>
+          )}
+          <div className="flex justify-end sm:col-span-2">
+            <Button type="submit" variant="secondary" loading={busy} disabled={!p.display_name.trim()}>
+              Save profile
+            </Button>
           </div>
-        )}
-        <div className="flex justify-end sm:col-span-2">
-          <Button type="submit" variant="secondary" loading={busy} disabled={!p.display_name.trim()}>
-            Save profile
-          </Button>
         </div>
-      </form>
+      </Group>
+    </form>
+  );
+}
+
+const toggleTile =
+  "rounded-xl border border-ink-200 bg-white p-3 transition-colors hover:border-ink-300 has-[:checked]:border-brand-300 has-[:checked]:bg-brand-50/50";
+
+/** Settings card: label + description on the left, fields on the right (lg+). */
+function Group({ icon, title, description, children }: { icon: IconName; title: string; description: string; children: React.ReactNode }) {
+  return (
+    <Card className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] lg:gap-10">
+      <div className="flex items-start gap-3 lg:flex-col lg:gap-3">
+        <IconTile icon={icon} tone="brand" />
+        <div>
+          <h2 className="text-base font-semibold tracking-[-0.01em] text-ink-900">{title}</h2>
+          <p className="mt-1 text-sm leading-relaxed text-ink-500">{description}</p>
+        </div>
+      </div>
+      <div className="min-w-0">{children}</div>
     </Card>
   );
 }

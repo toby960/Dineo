@@ -2,7 +2,8 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { Alert, Button, Card, Field, Input } from "@/components/ui";
+import { Alert, Button, Field, Input } from "@/components/ui";
+import { AuthFrame } from "@/components/ui/AuthFrame";
 import { api, errorMessage } from "@/lib/api/client";
 import { homeFor, safeNext } from "@/lib/staff/home";
 import { passwordChangePath } from "@/lib/staff/password";
@@ -35,10 +36,10 @@ function LoginForm() {
   }
 
   return (
-    <Card className="w-full max-w-sm p-6">
-      <h1 className="mb-1 text-xl font-semibold">Staff sign in</h1>
-      <p className="mb-4 text-sm text-ink-500">Kitchen, floor and management access.</p>
-      <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
+    <>
+      <h1 className="text-[1.75rem] font-semibold tracking-[-0.02em] text-ink-900">Staff sign in</h1>
+      <p className="mb-8 mt-1.5 text-sm text-ink-500">Welcome back. Kitchen, floor and management access.</p>
+      <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         <Field label="Email">
           {(id) => <Input id={id} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />}
         </Field>
@@ -49,20 +50,21 @@ function LoginForm() {
         </Field>
         {params.get("expired") && !error && <Alert tone="info">Your session has ended. Please sign in again.</Alert>}
         {error && <Alert>{error}</Alert>}
-        <Button type="submit" loading={busy} disabled={!email || !password}>
+        <Button type="submit" size="lg" className="mt-2" loading={busy} disabled={!email || !password}>
           Sign in
         </Button>
       </form>
-    </Card>
+      <p className="mt-8 text-center text-xs text-ink-500">Guests: scan the QR code on your table to order.</p>
+    </>
   );
 }
 
 export default function LoginPage() {
   return (
-    <main className="flex min-h-dvh items-center justify-center p-4">
+    <AuthFrame>
       <Suspense>
         <LoginForm />
       </Suspense>
-    </main>
+    </AuthFrame>
   );
 }

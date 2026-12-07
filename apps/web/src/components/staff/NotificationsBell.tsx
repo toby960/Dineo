@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useState } from "react";
-import { Alert, Button, EmptyState, Modal, Spinner } from "@/components/ui";
+import { Alert, Button, EmptyState, Icon, Modal, Spinner } from "@/components/ui";
 import { api } from "@/lib/api/client";
 import type { NotificationPage, StaffNotificationOut } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
@@ -92,13 +92,11 @@ function Bell() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={`Notifications, ${badge} unread`}
-        className="relative rounded-md px-2 py-1.5 text-ink-700 hover:bg-ink-100"
+        className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-300 transition-colors hover:bg-white/10 hover:text-white"
       >
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
-          <path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <Icon name="bell" className="h-[18px] w-[18px]" />
         {unread > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-semibold leading-5 text-white">
+          <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[18px] text-white ring-2 ring-ink-950">
             {badge}
           </span>
         )}
@@ -122,15 +120,23 @@ function Bell() {
             <Spinner />
           </div>
         ) : items.length === 0 ? (
-          <EmptyState title="No notifications" />
+          <EmptyState title="No notifications" icon="bell">You&apos;re all caught up.</EmptyState>
         ) : (
-          <ul className="flex flex-col divide-y divide-ink-100">
+          <ul className="-mx-2 flex flex-col gap-1">
             {items.map((n) => (
-              <li key={n.id} className={clsx("flex items-start gap-3 py-3", !n.read && "font-medium")}>
+              <li
+                key={n.id}
+                className={clsx("flex items-start gap-3 rounded-2xl px-3 py-3", n.read ? "" : "bg-brand-50/60 font-medium")}
+              >
                 <span
                   aria-hidden="true"
-                  className={clsx("mt-1.5 h-2 w-2 shrink-0 rounded-full", n.read ? "bg-transparent" : "bg-brand-600")}
-                />
+                  className={clsx(
+                    "mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ring-1",
+                    n.read ? "bg-ink-50 text-ink-400 ring-ink-200" : "bg-white text-brand-600 ring-brand-200",
+                  )}
+                >
+                  <Icon name="bell" className="h-4 w-4" />
+                </span>
                 <div className="flex-1">
                   <p className="text-sm text-ink-900">
                     {!n.read && <span className="sr-only">Unread: </span>}

@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, Modal } from "@/components/ui";
+import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Icon, Input, Modal } from "@/components/ui";
 import { api } from "@/lib/api/client";
 import type { GroupOut, OptionOut } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
 import { formatMoney, parseMoney } from "@/lib/money";
 import { useStaff } from "@/lib/staff/context";
 import { useAction } from "@/lib/useAction";
-import { minorToInput, Section } from "../_shared";
+import { IconButton, minorToInput, Section } from "../_shared";
 
 export function GroupsPanel({
   groups,
@@ -49,67 +49,79 @@ export function GroupsPanel({
   return (
     <Section
       title="Modifier groups"
-      actions={canManage && <Button size="sm" variant="secondary" onClick={() => setEditGroup("new")}>New group</Button>}
+      icon="layers"
+      description="Choices guests make on an item, such as doneness or add-ons."
+      actions={
+        canManage && (
+          <Button size="sm" variant="secondary" onClick={() => setEditGroup("new")}>
+            <Icon name="plus" className="h-3.5 w-3.5" strokeWidth={2.25} />
+            New group
+          </Button>
+        )
+      }
     >
       {action.error && !del && <div className="mb-2"><Alert>{action.error}</Alert></div>}
       {groups.length === 0 ? (
-        <EmptyState title="No modifier groups">Groups like “Doneness” or “Add-ons” can be attached to items.</EmptyState>
+        <EmptyState title="No modifier groups" icon="layers">Groups like “Doneness” or “Add-ons” can be attached to items.</EmptyState>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {groups.map((g) => (
-            <Card key={g.id} className="p-4">
-              <div className="mb-2 flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="font-medium">{g.name}</h3>
-                  <p className="text-xs text-ink-500">
-                    {g.min_select === 0 ? "Optional" : "Required"} · choose {g.min_select}–{g.max_select}
+            <Card key={g.id} className="flex flex-col p-0 transition-shadow hover:shadow-lift">
+              <div className="flex items-start justify-between gap-2 border-b border-ink-100 px-4 py-3.5">
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-ink-900">{g.name}</h3>
+                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
+                    <Badge tone={g.min_select === 0 ? "neutral" : "brand"}>{g.min_select === 0 ? "Optional" : "Required"}</Badge>
+                    <span className="tabular">choose {g.min_select}–{g.max_select}</span>
                   </p>
                 </div>
                 {canManage && (
-                  <div className="flex gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => setEditGroup(g)}>
-                      Edit
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setDel({ kind: "group", id: g.id, name: g.name })}>
-                      Delete
-                    </Button>
+                  <div className="-mr-1.5 flex">
+                    <IconButton icon="pencil" label={`Edit group ${g.name}`} onClick={() => setEditGroup(g)} />
+                    <IconButton icon="trash" danger label={`Delete group ${g.name}`} onClick={() => setDel({ kind: "group", id: g.id, name: g.name })} />
                   </div>
                 )}
               </div>
-              <ul className="flex flex-col divide-y divide-ink-100 text-sm">
+              <ul className="flex flex-1 flex-col divide-y divide-ink-100 px-4 text-sm">
                 {g.options.map((o) => (
-                  <li key={o.id} className="flex items-center gap-2 py-1.5">
-                    <span className={o.is_available ? "flex-1" : "flex-1 text-ink-500 line-through"}>{o.name}</span>
-                    <span className="text-ink-500">{o.price_delta_minor ? `+${formatMoney(o.price_delta_minor, currency)}` : "—"}</span>
-                    {!o.is_available && <Badge tone="danger">86’d</Badge>}
+                  <li key={o.id} className="flex min-h-11 items-center gap-2 py-1.5">
+                    <span className={o.is_available ? "min-w-0 flex-1 text-ink-900" : "min-w-0 flex-1 text-ink-500 line-through"}>{o.name}</span>
+                    <span className="tabular whitespace-nowrap text-ink-600">
+                      {o.price_delta_minor ? `+${formatMoney(o.price_delta_minor, currency)}` : "—"}
+                    </span>
+                    {!o.is_available && (
+                      <Badge tone="danger" dot>
+                        86’d
+                      </Badge>
+                    )}
                     {canToggle && (
-                      <Button size="sm" variant="ghost" loading={action.busy === `opt-${o.id}`} onClick={() => void toggleOption(o)}>
+                      <Button
+                        size="sm"
+                        variant={o.is_available ? "ghost" : "secondary"}
+                        className="h-7 px-2"
+                        loading={action.busy === `opt-${o.id}`}
+                        onClick={() => void toggleOption(o)}
+                      >
                         {o.is_available ? "86" : "Un-86"}
                       </Button>
                     )}
                     {canManage && (
-                      <>
-                        <Button size="sm" variant="ghost" onClick={() => setEditOption({ group: g, option: o })} aria-label={`Edit option ${o.name}`}>
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setDel({ kind: "option", id: o.id, name: o.name })}
-                          aria-label={`Delete option ${o.name}`}
-                        >
-                          ✕
-                        </Button>
-                      </>
+                      <span className="-mr-1.5 flex">
+                        <IconButton icon="pencil" label={`Edit option ${o.name}`} onClick={() => setEditOption({ group: g, option: o })} />
+                        <IconButton icon="x" danger label={`Delete option ${o.name}`} onClick={() => setDel({ kind: "option", id: o.id, name: o.name })} />
+                      </span>
                     )}
                   </li>
                 ))}
-                {g.options.length === 0 && <li className="py-1.5 text-ink-500">No options — publishing will fail if attached.</li>}
+                {g.options.length === 0 && <li className="py-3 text-ink-500">No options — publishing will fail if attached.</li>}
               </ul>
               {canManage && (
-                <Button size="sm" variant="secondary" className="mt-2" onClick={() => setEditOption({ group: g, option: null })}>
-                  Add option
-                </Button>
+                <div className="border-t border-ink-100 px-4 py-3">
+                  <Button size="sm" variant="ghost" className="-ml-2 text-brand-700 hover:text-brand-800" onClick={() => setEditOption({ group: g, option: null })}>
+                    <Icon name="plus" className="h-3.5 w-3.5" strokeWidth={2.25} />
+                    Add option
+                  </Button>
+                </div>
               )}
             </Card>
           ))}

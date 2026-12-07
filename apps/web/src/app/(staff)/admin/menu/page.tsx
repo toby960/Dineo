@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, Modal, PageHeader, Table } from "@/components/ui";
+import { Alert, Badge, Button, Checkbox, ConfirmDialog, EmptyState, Field, Icon, type IconName, Input, Modal, PageHeader, Table } from "@/components/ui";
 import { api, ApiError } from "@/lib/api/client";
 import type { CategoryOut, DraftOut, ItemOut, SettingsOut, StationList, VersionSummaryOut } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
@@ -9,7 +9,7 @@ import { allergenLabel, dietaryLabel } from "@/lib/menu-codes";
 import { formatMoney } from "@/lib/money";
 import { useStaff } from "@/lib/staff/context";
 import { useAction } from "@/lib/useAction";
-import { detailText, formatDateTime, LoadState, Section, useLoad } from "../_shared";
+import { detailText, FLUSH_TABLE, formatDateTime, IconButton, IconTile, LoadState, Section, useLoad } from "../_shared";
 import { GroupsPanel } from "./GroupsPanel";
 import { ItemForm } from "./ItemForm";
 import { StationsPanel } from "./StationsPanel";
@@ -96,9 +96,14 @@ export default function MenuAdminPage() {
     }
   }
 
+  const allItems = draft.categories.flatMap((c) => c.items);
+  const unavailableCount = allItems.filter((i) => !i.is_available).length;
+  const unverifiedCount = allItems.filter((i) => !i.allergen_info_verified).length;
+
   return (
     <div>
       <PageHeader
+        eyebrow="Catalog"
         title="Menu"
         subtitle={
           draft.current_version_number
@@ -109,16 +114,26 @@ export default function MenuAdminPage() {
           canManage && (
             <>
               <Button variant="secondary" onClick={() => setCatEdit("new")}>
+                <Icon name="plus" className="h-4 w-4" strokeWidth={2} />
                 New category
               </Button>
               <Button onClick={() => void action.run("publish", publish)} loading={action.busy === "publish"}>
+                {action.busy !== "publish" && <Icon name="sparkles" className="h-4 w-4" strokeWidth={2} />}
                 Publish menu
               </Button>
             </>
           )
         }
       />
-      <div className="mb-4 flex flex-col gap-2">
+
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Summary icon="layers" label="Categories" value={draft.categories.length} />
+        <Summary icon="utensils" label="Menu items" value={allItems.length} />
+        <Summary icon="ban" label="Unavailable (86)" value={unavailableCount} tone={unavailableCount ? "danger" : "neutral"} />
+        <Summary icon="shield" label="Allergens unverified" value={unverifiedCount} tone={unverifiedCount ? "warning" : "neutral"} />
+      </div>
+
+      <div className="mb-6 flex flex-col gap-2">
         <Alert tone="info">
           Changes are drafts until you publish. Availability (86) applies immediately without publishing.
         </Alert>
@@ -136,16 +151,29 @@ export default function MenuAdminPage() {
         {action.error && !confirmDel && <Alert>{action.error}</Alert>}
       </div>
 
-      {draft.categories.length === 0 && <EmptyState title="No categories yet">Create a category, then add items to it.</EmptyState>}
+      {draft.categories.length === 0 && (
+        <div className="mb-8">
+          <EmptyState title="No categories yet" icon="menu">
+            Create a category, then add items to it.
+          </EmptyState>
+        </div>
+      )}
 
       {draft.categories.map((cat) => (
         <Section
           key={cat.id}
+          card
           title={`${cat.name}${cat.is_active ? "" : " (inactive)"}`}
+          meta={
+            <span className="tabular rounded-full bg-ink-100 px-2 py-0.5 text-xs font-semibold text-ink-600">
+              {cat.items.length} {cat.items.length === 1 ? "item" : "items"}
+            </span>
+          }
           actions={
             canManage && (
               <>
                 <Button size="sm" variant="secondary" onClick={() => setItemEdit({ item: null, categoryId: cat.id })}>
+                  <Icon name="plus" className="h-3.5 w-3.5" strokeWidth={2.25} />
                   Add item
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setCatEdit(cat)}>
@@ -159,9 +187,11 @@ export default function MenuAdminPage() {
           }
         >
           {cat.items.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-ink-300 p-3 text-sm text-ink-500">No items in this category.</p>
+            <p className="m-5 rounded-xl border border-dashed border-ink-300 bg-ink-50/60 p-4 text-center text-sm text-ink-500">
+              No items in this category.
+            </p>
           ) : (
-            <Table>
+            <Table className={FLUSH_TABLE}>
               <thead>
                 <tr>
                   <th scope="col">Item</th>
@@ -174,60 +204,86 @@ export default function MenuAdminPage() {
               </thead>
               <tbody>
                 {cat.items.map((item) => (
-                  <tr key={item.id} className={item.is_available ? "" : "bg-red-50/40"}>
-                    <td>
-                      <div className="font-medium">{item.name}</div>
+                  <tr
+                    key={item.id}
+                    className={
+                      item.is_available ? "" : "bg-red-50/50 [&>td:first-child]:shadow-[inset_3px_0_0_var(--color-red-500)]"
+                    }
+                  >
+                    <td className="min-w-44">
+                      <div className="font-semibold text-ink-900 [overflow-wrap:anywhere]">{item.name}</div>
                       {item.dietary_labels.length > 0 && (
-                        <div className="text-xs text-ink-500">{item.dietary_labels.map(dietaryLabel).join(" · ")}</div>
+                        <div className="mt-0.5 flex items-center gap-1 text-xs text-emerald-800">
+                          <Icon name="leaf" className="h-3 w-3" strokeWidth={2} />
+                          {item.dietary_labels.map(dietaryLabel).join(" · ")}
+                        </div>
                       )}
                       {item.modifier_group_ids.length > 0 && (
-                        <div className="text-xs text-ink-500">
+                        <div className="mt-0.5 text-xs text-ink-500">
                           Modifiers: {item.modifier_group_ids.map((g) => draft.modifier_groups.find((x) => x.id === g)?.name ?? "?").join(", ")}
                         </div>
                       )}
                     </td>
-                    <td className="whitespace-nowrap">{formatMoney(item.price_minor, currency)}</td>
-                    <td className="max-w-56">
+                    <td className="whitespace-nowrap font-semibold text-ink-900">{formatMoney(item.price_minor, currency)}</td>
+                    <td className="max-w-56 text-ink-700">
                       {item.allergen_info_verified ? (
                         <span>{item.allergens.length ? item.allergens.map(allergenLabel).join(", ") : "None declared"}</span>
                       ) : (
-                        <Badge tone="warning">Not verified</Badge>
+                        <Badge tone="warning" dot className="whitespace-nowrap">
+                          Not verified
+                        </Badge>
                       )}
                     </td>
-                    <td className="text-xs">{item.station_ids.length ? item.station_ids.map(stationName).join(", ") : "Default"}</td>
                     <td>
                       <div className="flex flex-wrap gap-1">
-                        {item.is_available ? <Badge tone="success">Available</Badge> : <Badge tone="danger">86’d</Badge>}
+                        {(item.station_ids.length ? item.station_ids.map(stationName) : ["Default"]).map((n, i) => (
+                          <span key={i} className="whitespace-nowrap rounded-md bg-ink-100 px-1.5 py-0.5 text-xs font-medium text-ink-700">
+                            {n}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="flex flex-wrap gap-1">
+                        {item.is_available ? (
+                          <Badge tone="success" dot>
+                            Available
+                          </Badge>
+                        ) : (
+                          <Badge tone="danger" dot>
+                            86’d
+                          </Badge>
+                        )}
                         {!item.is_active && <Badge>Inactive</Badge>}
                       </div>
                     </td>
                     <td className="text-right">
-                      <div className="flex justify-end gap-1">
+                      <div className="flex items-center justify-end gap-1">
                         {canToggle && (
                           <Button
                             size="sm"
                             variant={item.is_available ? "secondary" : "primary"}
+                            className="whitespace-nowrap"
                             loading={action.busy === `avail-${item.id}`}
                             onClick={() => void toggleItem(item)}
                             title={item.is_available ? "Mark unavailable now (86)" : "Mark available again"}
                             aria-label={`${item.is_available ? "86 item" : "Un-86"}: ${item.name}`}
                           >
+                            {action.busy !== `avail-${item.id}` && (
+                              <Icon name={item.is_available ? "ban" : "check"} className="h-3.5 w-3.5" strokeWidth={2.25} />
+                            )}
                             {item.is_available ? "86 item" : "Un-86"}
                           </Button>
                         )}
                         {canManage && (
                           <>
-                            <Button size="sm" variant="ghost" onClick={() => setItemEdit({ item, categoryId: cat.id })} aria-label={`Edit ${item.name}`}>
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
+                            <IconButton icon="pencil" label={`Edit ${item.name}`} onClick={() => setItemEdit({ item, categoryId: cat.id })} />
+                            <IconButton
+                              icon="trash"
+                              label={`Delete ${item.name}`}
+                              danger
                               onClick={() => setConfirmDel({ kind: "item", id: item.id, name: item.name })}
-                              aria-label={`Delete ${item.name}`}
-                            >
-                              Delete
-                            </Button>
+                            />
                           </>
                         )}
                       </div>
@@ -242,24 +298,34 @@ export default function MenuAdminPage() {
 
       <GroupsPanel groups={draft.modifier_groups} currency={currency} canManage={canManage} canToggle={canToggle} onChanged={reload} />
 
-      {stations && <StationsPanel stations={stationList} canManage={canStations} onChanged={reload} />}
+      <div className="grid items-start gap-x-6 xl:grid-cols-[3fr_2fr]">
+        {stations && <StationsPanel stations={stationList} canManage={canStations} onChanged={reload} />}
 
-      <Section title="Published versions">
-        {versions.length === 0 ? (
-          <p className="text-sm text-ink-500">No versions published yet.</p>
-        ) : (
-          <Card className="divide-y divide-ink-100">
-            {versions.map((v) => (
-              <div key={v.id} className="flex flex-wrap items-center gap-3 px-4 py-2 text-sm">
-                <span className="font-medium">Version {v.number}</span>
-                {v.is_current && <Badge tone="success">Live</Badge>}
-                <span className="text-ink-500">{v.item_count} items</span>
-                <span className="ml-auto text-ink-500">{formatDateTime(v.published_at, settings?.settings.timezone)}</span>
-              </div>
-            ))}
-          </Card>
-        )}
-      </Section>
+        <Section title="Published versions" icon="history" card description="Each publish is kept so orders can be traced to a menu.">
+          {versions.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-ink-500">No versions published yet.</p>
+          ) : (
+            <ol className="divide-y divide-ink-100">
+              {versions.map((v) => (
+                <li key={v.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
+                  <span
+                    aria-hidden="true"
+                    className={
+                      v.is_current
+                        ? "h-2.5 w-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100"
+                        : "h-2.5 w-2.5 rounded-full bg-ink-300 ring-4 ring-ink-100"
+                    }
+                  />
+                  <span className="font-semibold text-ink-900">Version {v.number}</span>
+                  {v.is_current && <Badge tone="success">Live</Badge>}
+                  <span className="tabular text-ink-500">{v.item_count} items</span>
+                  <span className="tabular ml-auto text-ink-500">{formatDateTime(v.published_at, settings?.settings.timezone)}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Section>
+      </div>
 
       {itemEdit && (
         <ItemForm
@@ -306,6 +372,28 @@ export default function MenuAdminPage() {
           now, use 86 instead.
         </p>
       </ConfirmDialog>
+    </div>
+  );
+}
+
+function Summary({
+  icon,
+  label,
+  value,
+  tone = "neutral",
+}: {
+  icon: IconName;
+  label: string;
+  value: number;
+  tone?: "neutral" | "danger" | "warning";
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border border-ink-200 bg-white px-4 py-3 shadow-xs">
+      <IconTile icon={icon} tone={tone} />
+      <div className="min-w-0">
+        <p className="truncate text-xs font-medium text-ink-500">{label}</p>
+        <p className="tabular text-lg font-semibold leading-tight text-ink-900">{value}</p>
+      </div>
     </div>
   );
 }
@@ -365,10 +453,13 @@ function CategoryForm({
       <form id="category-form" onSubmit={save} className="flex flex-col gap-3" noValidate>
         <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}</Field>
         <Field label="Sort order">{(id) => <Input id={id} type="number" value={sort} onChange={(e) => setSort(e.target.value)} />}</Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={active} onChange={(e) => setActive(e.target.checked)} />
-          Active
-        </label>
+        <Checkbox
+          label="Active"
+          description="Inactive categories are left out when the menu is published."
+          checked={active}
+          onChange={(e) => setActive(e.target.checked)}
+          className="rounded-xl border border-ink-200 bg-ink-50/60 p-3"
+        />
         {error && <Alert>{error}</Alert>}
       </form>
     </Modal>

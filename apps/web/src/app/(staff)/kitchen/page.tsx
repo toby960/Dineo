@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button, Card, EmptyState, LiveDot, PageHeader, Segmented, Spinner, StatusBadge } from "@/components/ui";
+import { Alert, Button, Card, EmptyState, Icon, LiveDot, PageHeader, Segmented, Skeleton, StatusBadge } from "@/components/ui";
 import { api } from "@/lib/api/client";
 import type { StationList, TicketItemOut, TicketOut, TicketSnapshot } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
@@ -19,10 +19,32 @@ const TICK_MS = 15_000;
 
 type View = "active" | "recent";
 
-function urgency(minutes: number): { label: string; tone: "success" | "warning" | "danger"; card: string } {
-  if (minutes >= URGENCY_LATE_MIN) return { label: "Late", tone: "danger", card: "border-red-400 ring-2 ring-red-200" };
-  if (minutes >= URGENCY_WARN_MIN) return { label: "Getting late", tone: "warning", card: "border-amber-400 ring-1 ring-amber-200" };
-  return { label: "On time", tone: "success", card: "border-ink-300/70" };
+function urgency(minutes: number): {
+  label: string;
+  tone: "success" | "warning" | "danger";
+  card: string;
+  chip: string;
+} {
+  if (minutes >= URGENCY_LATE_MIN)
+    return {
+      label: "Late",
+      tone: "danger",
+      card: "border-red-300 ring-2 ring-red-200",
+      chip: "bg-white text-red-700",
+    };
+  if (minutes >= URGENCY_WARN_MIN)
+    return {
+      label: "Getting late",
+      tone: "warning",
+      card: "border-amber-300 ring-2 ring-amber-100",
+      chip: "bg-amber-300 text-ink-950",
+    };
+  return {
+    label: "On time",
+    tone: "success",
+    card: "border-ink-200",
+    chip: "bg-emerald-100 text-emerald-900",
+  };
 }
 
 const TICKET_STATUS: Record<string, string> = {
@@ -58,8 +80,13 @@ export default function KitchenPage() {
     async (signal: AbortSignal) => {
       const q = new URLSearchParams({ view });
       if (stationId !== "all") q.set("station_id", stationId);
-      const snap = await api<TicketSnapshot>(loc(`/kitchen/tickets?${q}`), { signal });
-      return { ...snap, clockOffset: new Date(snap.server_time).getTime() - Date.now() };
+      const snap = await api<TicketSnapshot>(loc(`/kitchen/tickets?${q}`), {
+        signal,
+      });
+      return {
+        ...snap,
+        clockOffset: new Date(snap.server_time).getTime() - Date.now(),
+      };
     },
     [loc, view, stationId],
   );
@@ -126,35 +153,54 @@ export default function KitchenPage() {
 
   const stationList = (stations.data?.stations ?? []).filter((s) => s.is_active);
   const stationName = (id: string) => stationList.find((s) => s.id === id)?.name ?? "Station";
+  const lateCount = tickets.filter(
+    (t) => t.status !== "READY" && Math.floor((serverNow - ts(t.queued_at)) / 60000) >= URGENCY_LATE_MIN,
+  ).length;
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        eyebrow="Kitchen"
         title="Kitchen display"
         subtitle={<span>{location.name}</span>}
         actions={<LiveDot connected={live.connected} />}
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <Segmented
-          label="Station"
-          size="lg"
-          value={stationId}
-          onChange={setStationId}
-          options={[{ value: "all", label: "All stations" }, ...stationList.map((s) => ({ value: s.id, label: s.name }))]}
-        />
-        <Segmented
-          label="View"
-          size="lg"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "active", label: "Active" },
-            { value: "recent", label: "Recent" },
-          ]}
-        />
-        <span className="text-sm text-ink-500">
-          {tickets.length} ticket{tickets.length === 1 ? "" : "s"}
-        </span>
+      <div className="flex flex-col gap-3 rounded-2xl border border-ink-200 bg-white/80 p-2 shadow-xs sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="scroll-rail -m-1 min-w-0 overflow-x-auto p-1">
+          <div className="w-max">
+            <Segmented
+              label="Station"
+              size="lg"
+              value={stationId}
+              onChange={setStationId}
+              options={[{ value: "all", label: "All stations" }, ...stationList.map((s) => ({ value: s.id, label: s.name }))]}
+            />
+          </div>
+        </div>
+        <div>
+          <Segmented
+            label="View"
+            size="lg"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "active", label: "Active" },
+              { value: "recent", label: "Recent" },
+            ]}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 px-1 sm:ml-auto">
+          <span className="tabular inline-flex items-center gap-1.5 rounded-lg bg-ink-900 px-3 py-1.5 text-sm font-semibold text-white">
+            <Icon name="receipt" className="h-4 w-4" />
+            {tickets.length} ticket{tickets.length === 1 ? "" : "s"}
+          </span>
+          {view === "active" && lateCount > 0 && (
+            <span className="tabular inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-sm font-semibold text-white">
+              <Icon name="flame" className="h-4 w-4" />
+              {lateCount} late
+            </span>
+          )}
+        </div>
       </div>
       <p aria-live="polite" className="sr-only">
         {announcement}
@@ -162,11 +208,19 @@ export default function KitchenPage() {
       {action.error && <Alert>{action.error}</Alert>}
       {live.error != null && <Alert>{staffError(live.error)} — retrying automatically.</Alert>}
       {live.loading && !live.data ? (
-        <div className="flex justify-center p-10">
-          <Spinner />
-        </div>
+        <ul aria-hidden="true" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          {[0, 1, 2].map((i) => (
+            <li key={i} className="overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-card">
+              <div className="h-20 bg-ink-900" />
+              <div className="p-4">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="mt-4 h-12 w-full rounded-xl" />
+              </div>
+            </li>
+          ))}
+        </ul>
       ) : tickets.length === 0 ? (
-        <EmptyState title={view === "active" ? "No active tickets" : "No recent tickets"}>
+        <EmptyState title={view === "active" ? "No active tickets" : "No recent tickets"} icon="kitchen">
           {view === "active" ? "New orders appear here automatically." : "Bumped tickets from the last 12 hours appear here."}
         </EmptyState>
       ) : (
@@ -219,27 +273,72 @@ function TicketCard({
   const anyQueued = live.some((i) => i.status === "QUEUED");
   const statusLabel = TICKET_STATUS[t.status] ?? humanize(t.status);
 
+  const ready = t.status === "READY";
+  const late = isActive && !ready && u.tone === "danger";
+  const band = !isActive ? "bg-ink-800" : ready ? "bg-emerald-800" : late ? "bg-red-700" : "bg-ink-900";
+  const onDark = band === "bg-ink-900" || band === "bg-ink-800";
+
   return (
-    <Card className={clsx("flex h-full flex-col border-2", isActive && t.status !== "READY" ? u.card : "border-ink-300/70", t.status === "READY" && "border-emerald-400")}>
-      <div className="flex items-start justify-between gap-2 border-b border-ink-100 px-4 py-3">
-        <div>
-          <h2 className="text-lg font-semibold">
-            #{t.order_number}
-            {t.table_label && <span className="ml-2 font-normal text-ink-700">Table {t.table_label}</span>}
+    <Card
+      className={clsx(
+        "flex h-full flex-col overflow-hidden",
+        isActive && !ready ? u.card : "border-ink-200",
+        ready && isActive && "border-emerald-300 ring-2 ring-emerald-100",
+      )}
+    >
+      <div className={clsx("flex flex-col gap-2.5 px-4 pb-3 pt-3.5 text-white", band)}>
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="tabular min-w-0 text-2xl font-bold leading-tight tracking-[-0.02em] text-white [overflow-wrap:break-word]">
+            #{t.order_number}{" "}
+            {t.table_label && (
+              <span
+                className={clsx("inline-block max-w-full text-lg font-semibold tracking-normal", onDark ? "text-gold-300" : "text-ink-100")}
+              >
+                Table {t.table_label}
+              </span>
+            )}
           </h2>
-          <p className="text-xs text-ink-500">
-            {stationLabel && <span>{stationLabel} · </span>}
-            Queued {formatTime(t.queued_at, timeZone)}
-          </p>
+          <span className="mt-1 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/25">
+            <span
+              aria-hidden="true"
+              className={clsx(
+                "h-1.5 w-1.5 rounded-full",
+                ready ? "bg-emerald-300" : t.status === "IN_PROGRESS" ? "bg-brand-300" : "bg-white",
+              )}
+            />
+            {statusLabel}
+          </span>
         </div>
-        <div className="flex flex-col items-end gap-1">
-          <Badge tone={t.status === "READY" ? "success" : t.status === "IN_PROGRESS" ? "brand" : "neutral"}>{statusLabel}</Badge>
-          {isActive && t.status !== "READY" && (
-            <Badge tone={u.tone}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {isActive && !ready && (
+            <span
+              className={clsx(
+                "tabular inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-sm font-bold",
+                u.chip,
+              )}
+            >
+              <Icon name="timer" className="h-4 w-4" strokeWidth={2} />
               {minutes} min · {u.label}
-            </Badge>
+            </span>
           )}
-          {isActive && t.status === "READY" && <Badge tone="success">Ready · {minutes} min</Badge>}
+          {isActive && ready && (
+            <span className="tabular inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-100 px-2.5 py-1 text-sm font-bold text-emerald-900">
+              <Icon name="check" className="h-4 w-4" strokeWidth={2.5} />
+              Ready · {minutes} min
+            </span>
+          )}
+          <p className={clsx("flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm", onDark ? "text-ink-300" : "text-ink-100")}>
+            {stationLabel && (
+              <>
+                <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider">
+                  <Icon name="flame" className="h-3.5 w-3.5" />
+                  {stationLabel}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <span className="tabular whitespace-nowrap">Queued {formatTime(t.queued_at, timeZone)}</span>
+          </p>
         </div>
       </div>
       <ul className="flex flex-1 flex-col divide-y divide-ink-100">
@@ -247,31 +346,57 @@ function TicketCard({
           <TicketLine key={i.id} item={i} active={isActive} busy={busy} onAct={onAct} />
         ))}
       </ul>
-      <div className="flex flex-wrap gap-2 border-t border-ink-100 p-3">
+      <div className="flex flex-wrap gap-2 border-t border-ink-200 bg-ink-50 p-3">
         {isActive ? (
           <>
             {anyQueued && (
-              <Button size="lg" variant="secondary" className="flex-1" loading={busy === `t-start-${t.id}`} onClick={() => onAct(`t-start-${t.id}`, `/kitchen/tickets/${t.id}/start`)}>
+              <Button
+                size="lg"
+                variant="secondary"
+                className="min-w-[8rem] flex-1 whitespace-nowrap"
+                loading={busy === `t-start-${t.id}`}
+                onClick={() => onAct(`t-start-${t.id}`, `/kitchen/tickets/${t.id}/start`)}
+              >
+                <Icon name="play" className="h-4 w-4" />
                 Start all
               </Button>
             )}
             {!allReady && (
-              <Button size="lg" className="flex-1" loading={busy === `t-ready-${t.id}`} onClick={() => onAct(`t-ready-${t.id}`, `/kitchen/tickets/${t.id}/ready`)}>
+              <Button
+                size="lg"
+                className="min-w-[8rem] flex-1 whitespace-nowrap"
+                loading={busy === `t-ready-${t.id}`}
+                onClick={() => onAct(`t-ready-${t.id}`, `/kitchen/tickets/${t.id}/ready`)}
+              >
+                <Icon name="check" className="h-4 w-4" strokeWidth={2.25} />
                 All ready
               </Button>
             )}
-            {t.status === "READY" && (
-              <Button size="lg" className="flex-1 bg-emerald-700 hover:bg-emerald-800" loading={busy === `t-bump-${t.id}`} onClick={() => onAct(`t-bump-${t.id}`, `/kitchen/tickets/${t.id}/bump`)}>
+            {ready && (
+              <Button
+                size="lg"
+                className="min-w-[8rem] flex-1 whitespace-nowrap from-emerald-700! to-emerald-800! hover:from-emerald-800! hover:to-emerald-900! hover:shadow-none!"
+                loading={busy === `t-bump-${t.id}`}
+                onClick={() => onAct(`t-bump-${t.id}`, `/kitchen/tickets/${t.id}/bump`)}
+              >
+                <Icon name="arrowRight" className="h-4 w-4" strokeWidth={2.25} />
                 Bump
               </Button>
             )}
           </>
         ) : t.status === "BUMPED" ? (
-          <Button size="lg" variant="secondary" className="flex-1" loading={busy === `t-recall-${t.id}`} onClick={() => onAct(`t-recall-${t.id}`, `/kitchen/tickets/${t.id}/recall`)}>
+          <Button
+            size="lg"
+            variant="secondary"
+            className="flex-1"
+            loading={busy === `t-recall-${t.id}`}
+            onClick={() => onAct(`t-recall-${t.id}`, `/kitchen/tickets/${t.id}/recall`)}
+          >
+            <Icon name="refresh" className="h-4 w-4" />
             Recall
           </Button>
         ) : (
-          <p className="text-sm text-ink-500">{statusLabel}</p>
+          <p className="px-1 py-2 text-sm text-ink-500">{statusLabel}</p>
         )}
       </div>
     </Card>
@@ -292,35 +417,63 @@ function TicketLine({
   const meta = itemStatus(i.status);
   const isVoid = i.status === "VOID";
   return (
-    <li className={clsx("flex flex-col gap-2 px-4 py-3", isVoid && "opacity-60")}>
-      <div className="flex items-start justify-between gap-2">
-        <p className={clsx("text-base font-medium", isVoid && "line-through")}>
-          <span className="mr-1 font-bold">{i.quantity}×</span>
+    <li className={clsx("flex flex-col gap-2.5 px-4 py-3.5", i.status === "READY" && "bg-emerald-50/60")}>
+      <div className="flex items-start gap-3">
+        <span
+          className={clsx(
+            "tabular inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg px-1.5 text-lg font-bold",
+            isVoid ? "bg-ink-100 text-ink-500 line-through" : "bg-ink-900 text-white",
+          )}
+        >
+          {i.quantity}×
+        </span>
+        <p
+          className={clsx("min-w-0 flex-1 pt-1 text-lg font-semibold leading-snug", isVoid ? "text-ink-500 line-through" : "text-ink-900")}
+        >
           {i.name}
         </p>
-        <StatusBadge meta={meta} />
+        <StatusBadge meta={meta} className="mt-1.5 shrink-0 whitespace-nowrap" />
       </div>
       {i.modifiers.length > 0 && (
-        <ul className="ml-6 list-disc text-sm text-ink-700">
+        <ul className="ml-12 flex flex-wrap gap-1.5">
           {i.modifiers.map((m, idx) => (
-            <li key={idx}>{m}</li>
+            <li key={idx} className="rounded-md bg-ink-100 px-2 py-0.5 text-sm font-medium text-ink-800 ring-1 ring-inset ring-ink-200">
+              {m}
+            </li>
           ))}
         </ul>
       )}
       {i.special_instructions && (
-        <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-sm font-medium text-amber-900">
-          <span className="font-semibold">Note: </span>
-          {i.special_instructions}
-        </p>
+        <div className="ml-12 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5">
+          <Icon name="alert" className="mt-0.5 h-4 w-4 text-amber-700" strokeWidth={2} />
+          <p className="min-w-0 text-sm font-medium text-amber-900">
+            <span className="font-bold">Note: </span>
+            {i.special_instructions}
+          </p>
+        </div>
       )}
       {active && !isVoid && i.status !== "READY" && (
         <div className="flex gap-2">
           {i.status === "QUEUED" && (
-            <Button size="lg" variant="secondary" className="flex-1" loading={busy === `i-start-${i.id}`} onClick={() => onAct(`i-start-${i.id}`, `/kitchen/ticket-items/${i.id}/start`)}>
+            <Button
+              size="lg"
+              variant="secondary"
+              className="flex-1 whitespace-nowrap"
+              loading={busy === `i-start-${i.id}`}
+              onClick={() => onAct(`i-start-${i.id}`, `/kitchen/ticket-items/${i.id}/start`)}
+            >
+              <Icon name="play" className="h-4 w-4" />
               Start
             </Button>
           )}
-          <Button size="lg" variant="secondary" className="flex-1 border-emerald-400 text-emerald-800" loading={busy === `i-ready-${i.id}`} onClick={() => onAct(`i-ready-${i.id}`, `/kitchen/ticket-items/${i.id}/ready`)}>
+          <Button
+            size="lg"
+            variant="secondary"
+            className="flex-1 whitespace-nowrap bg-emerald-50! text-emerald-800! ring-emerald-300! hover:bg-emerald-100! hover:ring-emerald-400!"
+            loading={busy === `i-ready-${i.id}`}
+            onClick={() => onAct(`i-ready-${i.id}`, `/kitchen/ticket-items/${i.id}/ready`)}
+          >
+            <Icon name="check" className="h-4 w-4" strokeWidth={2.25} />
             Ready
           </Button>
         </div>

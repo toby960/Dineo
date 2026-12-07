@@ -285,11 +285,11 @@ test.describe("payments and reports", () => {
   test("reports: date range validation and currency formatting", async ({ page }) => {
     await page.goto("/admin/reports");
     await expect(page.getByRole("heading", { name: "Sales" })).toBeVisible();
-    await page.getByLabel("From").fill("2026-12-10");
-    await page.getByLabel("To").fill("2026-12-01");
+    await page.getByLabel("From", { exact: true }).fill("2026-12-10");
+    await page.getByLabel("To", { exact: true }).fill("2026-12-01");
     await expect(page.getByText("“To” must be on or after “From”")).toBeVisible();
     await expect(page.getByRole("button", { name: "Run report" })).toBeDisabled();
-    await page.getByLabel("From").fill("2026-11-01");
+    await page.getByLabel("From", { exact: true }).fill("2026-11-01");
     await page.getByRole("button", { name: "Run report" }).click();
     await expect(page.getByText(/2026-11-01 – 2026-12-01/)).toBeVisible();
     for (const v of await page.locator("p.text-2xl").allInnerTexts()) {

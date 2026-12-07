@@ -94,7 +94,8 @@ test("home and login screens", async ({ page }, testInfo) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "SmartServe" })).toBeVisible();
   // Regression (UI-01): Tailwind must be compiled into the build — the brand button is orange.
-  await expect(page.getByRole("link", { name: "Staff sign in" })).toHaveCSS("background-color", "rgb(194, 65, 12)");
+  // Styles shipped (UI-01): the call to action carries the brand gradient, not the browser default.
+  await expect(page.getByRole("link", { name: "Staff sign in" })).toHaveCSS("background-image", /linear-gradient/);
   await checkA11y(page, testInfo, { name: "home" });
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "Staff sign in" })).toBeVisible();

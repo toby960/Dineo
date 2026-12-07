@@ -1,6 +1,8 @@
 "use client";
 
+import clsx from "clsx";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Icon, type IconName, LogoMark } from "@/components/ui/icons";
 import { api, ApiError } from "@/lib/api/client";
 import type { CustomerMenuOut, CustomerSessionOut, SessionOpenedOut } from "@/lib/api/types";
 import type { Cart } from "@/lib/customer/cart";
@@ -169,7 +171,7 @@ export function CustomerProvider({ token, children }: { token: string; children:
 
   if (phase.kind === "opening") {
     return (
-      <CenterMessage title="Finding your table…">
+      <CenterMessage title="Finding your table…" icon="pin" tone="loading">
         <span className="sr-only" role="status">
           Loading
         </span>
@@ -178,7 +180,7 @@ export function CustomerProvider({ token, children }: { token: string; children:
   }
   if (phase.kind === "error") {
     return (
-      <CenterMessage title={phase.title}>
+      <CenterMessage title={phase.title} icon="qr" tone="warning">
         <p>{phase.message}</p>
         <button
           type="button"
@@ -186,7 +188,7 @@ export function CustomerProvider({ token, children }: { token: string; children:
             setPhase({ kind: "opening" });
             setAttempt((a) => a + 1);
           }}
-          className="mt-4 rounded-lg border border-ink-300 bg-white px-4 py-2 text-sm font-medium hover:bg-ink-100"
+          className="mt-6 inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-ink-900 shadow-xs ring-1 ring-inset ring-ink-300 transition hover:bg-ink-50"
         >
           Try again
         </button>
@@ -195,11 +197,11 @@ export function CustomerProvider({ token, children }: { token: string; children:
   }
   if (phase.kind === "ended") {
     return phase.paid ? (
-      <CenterMessage title="Thank you for dining with us!">
+      <CenterMessage title="Thank you for dining with us!" icon="check" tone="success">
         <p>Your bill is paid and your visit is complete. We hope to see you again soon.</p>
       </CenterMessage>
     ) : (
-      <CenterMessage title="Your table session has ended">
+      <CenterMessage title="Your table session has ended" icon="clock">
         <p>Scan the QR code on your table to start again, or ask a member of staff for help.</p>
       </CenterMessage>
     );
@@ -207,13 +209,43 @@ export function CustomerProvider({ token, children }: { token: string; children:
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export function CenterMessage({ title, children }: { title: string; children?: React.ReactNode }) {
+export function CenterMessage({
+  title,
+  children,
+  icon = "utensils",
+  tone = "neutral",
+}: {
+  title: string;
+  children?: React.ReactNode;
+  icon?: IconName;
+  tone?: "neutral" | "success" | "warning" | "loading";
+}) {
+  const ring = {
+    neutral: "bg-white text-ink-700 ring-ink-200",
+    success: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+    warning: "bg-amber-50 text-amber-700 ring-amber-200",
+    loading: "bg-brand-50 text-brand-700 ring-brand-200",
+  }[tone];
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-2 p-6 text-center">
-      <h1 className="text-xl font-semibold text-ink-900" aria-live="polite">
-        {title}
-      </h1>
-      <div className="text-sm text-ink-700">{children}</div>
+    <main className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-ink-50 bg-[radial-gradient(600px_320px_at_50%_0%,rgb(217_98_44/0.12),transparent_70%)] p-6 text-center">
+      <div className="flex max-w-sm animate-fade-up flex-col items-center">
+        <span className="relative mb-6 inline-flex">
+          {tone === "loading" && (
+            <span aria-hidden="true" className="absolute inset-0 animate-ping rounded-full bg-brand-200 opacity-50" />
+          )}
+          <span className={clsx("relative inline-flex h-16 w-16 items-center justify-center rounded-full shadow-card ring-1", ring)}>
+            <Icon name={icon} className="h-7 w-7" />
+          </span>
+        </span>
+        <h1 className="font-display text-[1.7rem] font-semibold leading-tight tracking-[-0.01em] text-ink-900" aria-live="polite">
+          {title}
+        </h1>
+        <div className="mt-3 text-[15px] leading-relaxed text-ink-600">{children}</div>
+        <p className="mt-10 inline-flex items-center gap-2 text-xs font-medium text-ink-500">
+          <LogoMark className="h-5 w-5 rounded-md" />
+          Powered by SmartServe
+        </p>
+      </div>
     </main>
   );
 }
