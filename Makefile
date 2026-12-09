@@ -1,7 +1,7 @@
 export PYTHONPATH := .:packages:apps/api:apps/worker
 UV := uv run
 
-.PHONY: db-up db-down install migrate api worker test test-module lint format typecheck check seed web e2e
+.PHONY: db-up db-down install migrate api worker test test-module lint format typecheck check seed seed-live web e2e
 
 db-up:            ## start dev Postgres on :55432
 	docker compose -f infra/docker/docker-compose.yml up -d db
@@ -18,6 +18,8 @@ worker:
 	$(UV) python -m smartserve_worker.main
 seed:            ## needs the API running; reads SMARTSERVE_BOOTSTRAP_TOKEN from .env
 	set -a; [ -f .env ] && . ./.env; set +a; $(UV) python scripts/seed_demo.py
+seed-live:       ## after `make seed` on a fresh database: puts every table into a mid-service state
+	set -a; [ -f .env ] && . ./.env; set +a; $(UV) python scripts/seed_live_service.py
 test:
 	$(UV) pytest
 test-module:      ## make test-module M=menu
