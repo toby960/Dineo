@@ -1,7 +1,7 @@
 export PYTHONPATH := .:packages:apps/api:apps/worker
 UV := uv run
 
-.PHONY: db-up db-down install migrate api worker test test-module lint format typecheck check seed seed-live web e2e
+.PHONY: db-up db-down install migrate api worker test test-module lint format typecheck check seed seed-live seed-edge web e2e
 
 db-up:            ## start dev Postgres on :55432
 	docker compose -f infra/docker/docker-compose.yml up -d db
@@ -20,6 +20,8 @@ seed:            ## needs the API running; reads SMARTSERVE_BOOTSTRAP_TOKEN from
 	set -a; [ -f .env ] && . ./.env; set +a; $(UV) python scripts/seed_demo.py
 seed-live:       ## after `make seed` on a fresh database: puts every table into a mid-service state
 	set -a; [ -f .env ] && . ./.env; set +a; $(UV) python scripts/seed_live_service.py
+seed-edge:       ## edge-case data for docs/testing/UI_TEST_PLAN.md (2nd location, 2nd tenant, odd items/users)
+	set -a; [ -f .env ] && . ./.env; set +a; $(UV) python scripts/seed_edge_cases.py
 test:
 	$(UV) pytest
 test-module:      ## make test-module M=menu

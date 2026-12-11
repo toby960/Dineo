@@ -9,6 +9,8 @@ note it with the bug template at the end.
 
 ---
 
+For a full, case-by-case test plan with edge cases, see `UI_TEST_PLAN.md`.
+
 ## 1. Before you start
 
 ### Open the app
@@ -136,7 +138,7 @@ Work through them in order the first time; after that, any order works.
 7. Play the kitchen: on the **Kitchen** screen, press **Start** on each T1 ticket, then
    **Ready**.
    - [ ] The guest's order progress moves forward live.
-8. Play the server: on **Orders** (or **Tasks**), mark the T1 order **Mark served**.
+8. Play the server: on **Orders**, press **Mark served** on the T1 order.
 9. As the guest, tap **Request bill** and confirm.
    - [ ] The itemised receipt matches what you ordered.
    - [ ] Tax is 8.875% of the subtotal.
@@ -144,7 +146,7 @@ Work through them in order the first time; after that, any order works.
 10. Pick a 15% tip and tap **Pay $…**.
     - [ ] You reach the "TEST PAYMENT PROVIDER" sandbox checkout page.
 11. Tap **Approve**.
-    - [ ] Back in the app, the page shows "Confirming payment…", then "Paid — thank you!".
+    - [ ] Back in the app, the page shows "Confirming payment…", then "Payment confirmed".
     - [ ] On the Floor, T1 is now *Paid, awaiting clearance*.
 12. Clear the table on the Floor: **Vacate** → **Start cleaning** → **Cleaning done**.
     - [ ] T1 returns to Available.
@@ -183,9 +185,11 @@ Work through them in order the first time; after that, any order works.
    - [ ] The occupancy summary at the top adds up.
    - [ ] T6 has a red **needs help** callout.
    - [ ] T8 shows *Paid, awaiting clearance*.
-2. **T5 food is ready:** open **Tasks** and claim the "Serve order … for table T5"
-   task. Tap **Start**, then **Complete**.
-   - [ ] The order shows as served.
+2. **T5 food is ready:** open **Orders** and press **Mark served** on T5's order.
+   - [ ] The order moves to Served, T5 becomes Dining, and the "Serve order … for table
+     T5" task closes by itself.
+   - [ ] Note: completing that task in **Tasks** does *not* mark the order served (known
+     issue KI-01 in `UI_TEST_PLAN.md`).
    - [ ] The task leaves the Open list.
 3. **T6 allergy question:** on the Floor card, tap **Clear assistance**.
    - [ ] The red callout disappears.
