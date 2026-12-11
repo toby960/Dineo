@@ -618,21 +618,21 @@ These come from reading the code. Each is listed with the behaviour you should s
 
 | ID | Area | What happens today | Suggested severity | Status |
 |---|---|---|---|---|
-| KI-01 | Tasks | Completing a **Serve order** task does not mark the order served. The order stays READY, so the guest never sees "Served" and the table doesn't move to Dining. Staff must also press **Mark served** in Orders | High | Fixed (7b11e93): retest |
+| KI-01 | Tasks | Completing a **Serve order** task does not mark the order served. The order stays READY, so the guest never sees "Served" and the table doesn't move to Dining. Staff must also press **Mark served** in Orders | High | Fixed in QA round 2: retest |
 | KI-02 | Billing | There is **no screen to apply a discount**, even for cashiers and managers who are allowed to. Discounts exist only through the API | Medium | Open |
-| KI-03 | Users | An admin editing their **own** display name gets "You cannot change your own roles" | Low | Fixed (7b11e93): retest |
-| KI-04 | Payments | **Record cash / terminal payment** lists only fully unpaid bills. A partly paid bill (after one split share) can't be chosen while other open bills exist | Medium | Fixed (7b11e93): retest |
-| KI-05 | Guest orders | **Cancel order** is still shown after the 60-second window; pressing it gives "Too late to cancel" | Low | Fixed (7b11e93): retest |
+| KI-03 | Users | An admin editing their **own** display name gets "You cannot change your own roles" | Low | Fixed in QA round 2: retest |
+| KI-04 | Payments | **Record cash / terminal payment** lists only fully unpaid bills. A partly paid bill (after one split share) can't be chosen while other open bills exist | Medium | Fixed in QA round 2: retest |
+| KI-05 | Guest orders | **Cancel order** is still shown after the 60-second window; pressing it gives "Too late to cancel" | Low | Fixed in QA round 2: retest |
 | KI-06 | Guest bill | If a location allows only a custom tip (no tip percentages), the guest still sees 10/15/20% buttons | Low | Open |
 | KI-07 | Floor | A table in **Payment exception** has no Vacate or Close session button, and isn't counted as occupied | Medium | Open |
 | KI-08 | Staff orders | Only the newest 50 orders are shown; there is no paging. Serving is offered only for READY orders | Low | Open |
-| KI-09 | Tasks | An unclaimed task has no **Complete** button; it must be claimed or started first | Low | Fixed (7b11e93): retest |
+| KI-09 | Tasks | An unclaimed task has no **Complete** button; it must be claimed or started first | Low | Fixed in QA round 2: retest |
 | KI-10 | Settings | "Table session idle timeout" can be saved but has no effect; guest sessions last 6 hours | Medium | Open |
-| KI-11 | Payments | An abandoned checkout (guest presses Back) holds the balance for up to **35 minutes**. Paying online again in that time gives "Amount changed". Workaround: cash or terminal payment | Medium | Fixed (7b11e93): retest |
+| KI-11 | Payments | An abandoned checkout (guest presses Back) holds the balance for up to **35 minutes**. Paying online again in that time gives "Amount changed". Workaround: cash or terminal payment | Medium | Fixed in QA round 2: retest |
 | KI-12 | Payments | **Save run** in Reconciliation is visible to servers and auditors but refused when pressed | Low | Open |
 | KI-13 | Payments | The refund dialog's "Refundable" amount doesn't subtract refunds that are still pending | Low | Open |
-| KI-14 | Menu | Name boxes accept 200 characters, but the server allows 120 (category) or 160 (item). The error appears only after Save | Low | Fixed (7b11e93): retest |
-| KI-15 | Settings | A location manager can open the Restaurant profile but can't save it | Low | Fixed (7b11e93): retest |
+| KI-14 | Menu | Name boxes accept 200 characters, but the server allows 120 (category) or 160 (item). The error appears only after Save | Low | Fixed in QA round 2: retest |
+| KI-15 | Settings | A location manager can open the Restaurant profile but can't save it | Low | Fixed in QA round 2: retest |
 | KI-16 | Guest errors | Split and tip errors are titled "Please check your order" | Low | Open |
 | KI-17 | General | Rate limits reset when the API restarts and aren't shared between API servers | Info | Open |
 
