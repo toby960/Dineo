@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Alert, Button, Card, Checkbox, Field, Icon, type IconName, Input, PageHeader, Select } from "@/components/ui";
 import { api, ApiError } from "@/lib/api/client";
 import type { LocationSettings, LocationSettingsInput, SettingsOut } from "@/lib/api/types";
-import { staffError } from "@/lib/errors";
+import { staffError, validationMessage } from "@/lib/errors";
 import { useStaff } from "@/lib/staff/context";
 import { intFieldError } from "@/lib/staff/validation";
 import { detailText, IconTile, LoadState, useLoad } from "../_shared";
@@ -130,7 +130,12 @@ function SettingsForm({
       } else {
         onDirty();
         setError(staffError(err));
-        if (err instanceof ApiError && err.details.length) setDetails(err.details.map(detailText));
+        if (err instanceof ApiError && err.details.length) {
+          // Validation details are rewritten as plain sentences; never show the server's raw text.
+          const main = staffError(err);
+          const lines = err.code === "VALIDATION_FAILED" ? err.details.map((d) => validationMessage([d])) : err.details.map(detailText);
+          setDetails([...new Set(lines)].filter((l) => l !== main));
+        }
       }
     } finally {
       setBusy(false);

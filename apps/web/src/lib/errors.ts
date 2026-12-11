@@ -50,6 +50,7 @@ export function validationMessage(details: unknown[] | undefined): string {
     case "int_from_float":
       return `${field} must be a whole number.`;
     case "value_error":
+      if (field === "Timezone") return "Timezone isn't recognised. Use a name like Europe/London or America/New_York.";
       return d.msg ? `${field}: ${d.msg.replace(/^Value error, /, "")}` : `${field} is not valid.`;
     default:
       return "Please check the highlighted fields.";

@@ -23,6 +23,12 @@ describe("staffError for validation failures", () => {
     );
   });
 
+  it("explains an unknown timezone without the server's raw text", () => {
+    const text = staffError(v(["body", "timezone"], "value_error", "Value error, unknown timezone Mars/Olympus"));
+    expect(text).toBe("Timezone isn't recognised. Use a name like Europe/London or America/New_York.");
+    expect(text).not.toMatch(/Value error/);
+  });
+
   it("never shows a regex or raw technical text", () => {
     const text = staffError(v(["body", "label"], "string_pattern_mismatch", "String should match pattern '^[A-Za-z0-9][A-Za-z0-9 _\\-./#]{0,39}$'"));
     expect(text).not.toMatch(/pattern|\^|\$|body\./);
