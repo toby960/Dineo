@@ -9,6 +9,7 @@ import { formatMoney, parseMoney } from "@/lib/money";
 import { useStaff } from "@/lib/staff/context";
 import { useAction } from "@/lib/useAction";
 import { IconButton, minorToInput, Section } from "../_shared";
+import { NAME_MAX } from "@/lib/staff/validation";
 
 export function GroupsPanel({
   groups,
@@ -220,7 +221,7 @@ function GroupForm({ group, onClose, onSaved }: { group: GroupOut | null; onClos
       }
     >
       <form id="group-form" onSubmit={save} className="flex flex-col gap-3" noValidate>
-        <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}</Field>
+        <Field label="Name" hint={`${name.length}/${NAME_MAX.group} characters`}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX.group} />}</Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Minimum choices" hint="0 = optional">
             {(id) => <Input id={id} type="number" min={0} value={min} onChange={(e) => setMin(e.target.value)} />}
@@ -291,7 +292,7 @@ function OptionForm({
       }
     >
       <form id="option-form" onSubmit={save} className="flex flex-col gap-3" noValidate>
-        <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}</Field>
+        <Field label="Name" hint={`${name.length}/${NAME_MAX.option} characters`}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX.option} />}</Field>
         <Field label={`Extra price (${currency})`} hint="0 for no charge; negative prices are not allowed" error={delta && deltaMinor === null ? "Enter an amount like 1.50" : null}>
           {(id) => <Input id={id} inputMode="decimal" value={delta} onChange={(e) => setDelta(e.target.value)} />}
         </Field>

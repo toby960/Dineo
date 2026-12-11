@@ -43,3 +43,9 @@ export const saveCart = (sessionId: string, cart: Cart) =>
 
 export const markPaid = (sessionId: string) => set(`ss.paid.${sessionId}`, "1");
 export const wasPaid = (sessionId: string) => get(`ss.paid.${sessionId}`) === "1";
+
+/** Drops what this device kept for a finished visit (cart, paid flag). */
+export function forgetSession(sessionId: string) {
+  set(`ss.cart.${sessionId}`, null);
+  set(`ss.paid.${sessionId}`, null);
+}

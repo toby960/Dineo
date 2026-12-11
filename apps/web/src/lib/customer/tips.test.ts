@@ -22,3 +22,31 @@ describe("tips and redirects", () => {
     expect(safeReturnPath("/\\evil")).toBeNull();
   });
 });
+
+import { effectiveTip, normalizeSplitParts, parseSplitParts } from "./tips";
+
+describe("split parts", () => {
+  it("accepts whole numbers 2–20 only", () => {
+    expect(parseSplitParts("3")).toBe(3);
+    expect(parseSplitParts("2.5")).toBeNull();
+    expect(parseSplitParts("1")).toBeNull();
+    expect(parseSplitParts("21")).toBeNull();
+    expect(parseSplitParts("")).toBeNull();
+  });
+  it("normalises on blur", () => {
+    expect(normalizeSplitParts("2.5")).toBe(3);
+    expect(normalizeSplitParts("1")).toBe(2);
+    expect(normalizeSplitParts("99")).toBe(20);
+    expect(normalizeSplitParts("abc")).toBe(2);
+  });
+});
+
+describe("effective tip", () => {
+  it("ignores an invalid custom tip so the Pay label stays payable", () => {
+    expect(effectiveTip("custom", 3206, 4000)).toEqual({ tip: 0, customInvalid: true });
+    expect(effectiveTip("custom", 3206, null)).toEqual({ tip: 0, customInvalid: true });
+    expect(effectiveTip("custom", 3206, 500)).toEqual({ tip: 500, customInvalid: false });
+    expect(effectiveTip("15", 3206, null)).toEqual({ tip: 481, customInvalid: false });
+    expect(effectiveTip("none", 3206, 999)).toEqual({ tip: 0, customInvalid: false });
+  });
+});

@@ -245,7 +245,8 @@ export default function TasksPage() {
                           Start
                         </Button>
                       )}
-                      {(t.status === "ACKNOWLEDGED" || t.status === "IN_PROGRESS") && (mine || can("tasks.manage")) && (
+                      {(t.status === "ACKNOWLEDGED" || t.status === "IN_PROGRESS" || t.status === "OPEN") &&
+                        (mine || !t.assigned_to || can("tasks.manage")) && (
                         <Button
                           size="lg"
                           variant={t.status === "IN_PROGRESS" ? "primary" : "secondary"}

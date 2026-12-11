@@ -143,8 +143,14 @@ def test_amount_and_bill_validation(
     assert post(amount_minor=100, total_minor=1)[0] == 422  # browser totals are rejected (extra=forbid)
     # a live pending payment reserves the balance against a second device
     assert post(amount_minor=1500)[0] == 201
-    assert post(amount_minor=501) == (409, "AMOUNT_EXCEEDS_BALANCE")
-    assert post(amount_minor=500)[0] == 201
+    other = customers.open(tenant, table_session_id=cust.ctx.table_session_id)
+
+    def post_other(**body: object) -> tuple[int, str]:
+        r = client.post(PAY, json={"bill_id": str(bill.bill_id), **body}, headers=other.with_key(_key()))
+        return r.status_code, r.json().get("error", {}).get("code", "")
+
+    assert post_other(amount_minor=501) == (409, "AMOUNT_EXCEEDS_BALANCE")
+    assert post_other(amount_minor=500)[0] == 201
 
     no_tips = bills.add(tenant, table_session_id=cust.ctx.table_session_id, allow_tips=False)
     r = client.post(

@@ -28,3 +28,35 @@ export function safeReturnPath(p: string | null | undefined): string | null {
   if (!p || !p.startsWith("/") || p.startsWith("//") || p.includes("\\")) return null;
   return p;
 }
+
+/** Split "number of people": a whole number 2–20, or null while the input is invalid. */
+export const MIN_SPLIT_PARTS = 2;
+export const MAX_SPLIT_PARTS = 20;
+export function parseSplitParts(raw: string): number | null {
+  if (!/^\s*\d+\s*$/.test(raw)) return null;
+  const n = Number(raw);
+  return n >= MIN_SPLIT_PARTS && n <= MAX_SPLIT_PARTS ? n : null;
+}
+/** On blur: round and clamp whatever was typed (2.5 → 3, 1 → 2, 99 → 20, junk → 2). */
+export function normalizeSplitParts(raw: string): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return MIN_SPLIT_PARTS;
+  return Math.max(MIN_SPLIT_PARTS, Math.min(MAX_SPLIT_PARTS, n));
+}
+
+/**
+ * The tip that will actually be charged. An invalid custom tip (unparseable, or more than the
+ * amount) counts as 0, so the Pay label never shows an amount that cannot be paid.
+ */
+export function effectiveTip(
+  choice: string,
+  amountMinor: number,
+  customTipMinor: number | null,
+): { tip: number; customInvalid: boolean } {
+  if (choice === "none") return { tip: 0, customInvalid: false };
+  if (choice === "custom") {
+    const invalid = customTipMinor === null || customTipMinor < 0 || customTipMinor > amountMinor;
+    return { tip: invalid ? 0 : customTipMinor, customInvalid: invalid };
+  }
+  return { tip: clampTip(tipFor(amountMinor, Number(choice)), amountMinor), customInvalid: false };
+}

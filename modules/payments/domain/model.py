@@ -37,6 +37,7 @@ class FailureReason(StrEnum):
     PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
     DECLINED = "DECLINED"
     INITIATION_ABANDONED = "INITIATION_ABANDONED"  # crashed/timed out before a checkout existed
+    SUPERSEDED = "SUPERSEDED"  # the same guest device started a new payment; checkout cancelled
 
 
 MANUAL_PROVIDER = "manual"

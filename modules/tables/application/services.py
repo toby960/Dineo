@@ -8,6 +8,8 @@ transaction (transactional outbox). Nothing here commits.
 
 from __future__ import annotations
 
+import hashlib
+import re
 import uuid
 from dataclasses import dataclass
 
@@ -50,6 +52,15 @@ from shared_kernel.ids import new_opaque_token
 
 QR_TOKEN_BYTES = 32  # 256 bits of entropy
 DEVICE_ID_BYTES = 12
+# Random per-browser key (base64url). 43 chars = 32 random bytes; accept 22..128.
+_DEVICE_KEY_RE = re.compile(r"[A-Za-z0-9_-]{22,128}")
+
+
+def device_key_hash(device_key: str | None) -> str | None:
+    """Hash of a well-formed device key, or None (ignored) for a missing or malformed one."""
+    if not device_key or not _DEVICE_KEY_RE.fullmatch(device_key):
+        return None
+    return hashlib.sha256(device_key.encode("ascii")).hexdigest()
 
 
 def _actor_ref(actor: Actor) -> str:
@@ -445,7 +456,15 @@ class SessionAccess:
     joined: bool  # False => this request opened the session
 
 
-def open_or_join(session: Session, qr_token: str, existing: TableClaims | None) -> SessionAccess:
+def open_or_join(
+    session: Session, qr_token: str, existing: TableClaims | None, device_key: str | None = None
+) -> SessionAccess:
+    """Open a session on an AVAILABLE table or join the open one.
+
+    The same browser is recognised either by its existing table token or by its device key,
+    so a re-scan, or two concurrent scans from one browser (serialised by the table row
+    lock below), never count as a second device and never hit TABLE_OCCUPIED."""
+    key_hash = device_key_hash(device_key)
     table = session.execute(
         select(TableModel).where(TableModel.qr_token == qr_token).with_for_update()
     ).scalar_one_or_none()
@@ -482,7 +501,11 @@ def open_or_join(session: Session, qr_token: str, existing: TableClaims | None) 
             actor=actor,
             aggregate_version=table.version,
         )
-        session.add(SessionDeviceModel(tenant_id=table.tenant_id, session_id=sess.id, device_id=device_id))
+        session.add(
+            SessionDeviceModel(
+                tenant_id=table.tenant_id, session_id=sess.id, device_id=device_id, device_key_hash=key_hash
+            )
+        )
         session.flush()
         return SessionAccess(table, sess, device_id, location.name, joined=False)
 
@@ -492,11 +515,28 @@ def open_or_join(session: Session, qr_token: str, existing: TableClaims | None) 
     if existing is not None and existing.table_session_id == open_sess.id and existing.table_id == table.id:
         # the same device re-scanning: re-issue its token, never "occupied"
         return SessionAccess(table, open_sess, existing.device_id, location.name, joined=True)
+    if key_hash is not None:
+        known = (
+            session.execute(
+                select(SessionDeviceModel.device_id).where(
+                    SessionDeviceModel.session_id == open_sess.id,
+                    SessionDeviceModel.device_key_hash == key_hash,
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if known is not None:  # same browser scanning again (or a concurrent duplicate request)
+            return SessionAccess(table, open_sess, known, location.name, joined=True)
     settings = get_location_settings(session, table.tenant_id, table.location_id).data
     if not settings.shared_table_sessions:
         raise Conflict("This table already has an active session; please ask staff", code="TABLE_OCCUPIED")
     device_id = new_opaque_token(DEVICE_ID_BYTES)
-    session.add(SessionDeviceModel(tenant_id=table.tenant_id, session_id=open_sess.id, device_id=device_id))
+    session.add(
+        SessionDeviceModel(
+            tenant_id=table.tenant_id, session_id=open_sess.id, device_id=device_id, device_key_hash=key_hash
+        )
+    )
     session.flush()
     return SessionAccess(table, open_sess, device_id, location.name, joined=True)
 

@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api/client";
 import type { LocationSettings, LocationSettingsInput, SettingsOut } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
 import { useStaff } from "@/lib/staff/context";
+import { intFieldError } from "@/lib/staff/validation";
 import { detailText, IconTile, LoadState, useLoad } from "../_shared";
 
 interface Profile {
@@ -46,13 +47,24 @@ export default function SettingsPage() {
           setSavedVersion(v);
           reload();
         }}
+        onDirty={() => setSavedVersion(null)}
       />
       <ProfileForm />
     </div>
   );
 }
 
-function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; onReload: () => void; onSaved: (version: number) => void }) {
+function SettingsForm({
+  initial,
+  onReload,
+  onSaved,
+  onDirty,
+}: {
+  initial: SettingsOut;
+  onReload: () => void;
+  onSaved: (version: number) => void;
+  onDirty: () => void;
+}) {
   const { loc } = useStaff();
   const [s, setS] = useState<LocationSettings>(initial.settings);
   const [tips, setTips] = useState((initial.settings.tip_options_percent ?? []).join(", "));
@@ -61,8 +73,11 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
   const [details, setDetails] = useState<string[]>([]);
   const [conflict, setConflict] = useState(false);
 
+  const [cancelRaw, setCancelRaw] = useState(String(initial.settings.customer_cancel_window_seconds ?? 60));
+  const [idleRaw, setIdleRaw] = useState(String(initial.settings.table_session_idle_timeout_minutes ?? 240));
   const set = <K extends keyof LocationSettings>(k: K, v: LocationSettings[K]) => {
     setS((prev) => ({ ...prev, [k]: v }));
+    onDirty();
   };
   const taxRates = s.tax_rates ?? [];
 
@@ -87,7 +102,9 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
           : null,
   );
   const missingStandard = !taxRates.some((t) => t.category === "standard");
-  const invalid = !!tipError || !!scError || taxErrors.some(Boolean) || missingStandard;
+  const cancelError = intFieldError(cancelRaw, 0, 3600);
+  const idleError = intFieldError(idleRaw, 15, 1440);
+  const invalid = !!tipError || !!scError || taxErrors.some(Boolean) || missingStandard || !!cancelError || !!idleError;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -101,6 +118,8 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
       tax_rates: taxRates.map((t) => ({ category: t.category, name: t.name.trim(), percent: String(t.percent) })),
       service_charge_percent: String(s.service_charge_percent),
       tip_options_percent: tipList.map(Number),
+      customer_cancel_window_seconds: Number(cancelRaw),
+      table_session_idle_timeout_minutes: Number(idleRaw),
     };
     try {
       const res = await api<SettingsOut>(loc("/settings"), { method: "PUT", body, headers: { "If-Match": String(initial.version) } });
@@ -109,6 +128,7 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
       if (err instanceof ApiError && (err.status === 409 || err.status === 412)) {
         setConflict(true);
       } else {
+        onDirty();
         setError(staffError(err));
         if (err instanceof ApiError && err.details.length) setDetails(err.details.map(detailText));
       }
@@ -232,7 +252,16 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
       <Group icon="card" title="Tips & payment" description="What guests are offered at checkout and when they pay.">
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <Field label="Tip options (%)" hint="Up to 5, comma separated, e.g. 10, 15, 20" error={tipError}>
-            {(id) => <Input id={id} value={tips} onChange={(e) => setTips(e.target.value)} />}
+            {(id) => (
+              <Input
+                id={id}
+                value={tips}
+                onChange={(e) => {
+                  setTips(e.target.value);
+                  onDirty();
+                }}
+              />
+            )}
           </Field>
           <div className="sm:pt-6">
             <Checkbox label="Allow a custom tip amount" checked={s.allow_custom_tip} onChange={(e) => set("allow_custom_tip", e.target.checked)} className={toggleTile} />
@@ -266,27 +295,39 @@ function SettingsForm({ initial, onReload, onSaved }: { initial: SettingsOut; on
               </Select>
             )}
           </Field>
-          <Field label="Guest cancel window (seconds)" hint="0–3600; guests can cancel only before preparation starts">
+          <Field label="Guest cancel window (seconds)" hint="0–3600; guests can cancel only before preparation starts" error={cancelError}>
             {(id) => (
               <Input
                 id={id}
                 type="number"
+                inputMode="numeric"
                 min={0}
                 max={3600}
-                value={s.customer_cancel_window_seconds}
-                onChange={(e) => set("customer_cancel_window_seconds", Number(e.target.value))}
+                step={1}
+                value={cancelRaw}
+                aria-invalid={!!cancelError || undefined}
+                onChange={(e) => {
+                  setCancelRaw(e.target.value);
+                  onDirty();
+                }}
               />
             )}
           </Field>
-          <Field label="Table session idle timeout (minutes)" hint="15–1440">
+          <Field label="Table session idle timeout (minutes)" hint="15–1440" error={idleError}>
             {(id) => (
               <Input
                 id={id}
                 type="number"
+                inputMode="numeric"
                 min={15}
                 max={1440}
-                value={s.table_session_idle_timeout_minutes}
-                onChange={(e) => set("table_session_idle_timeout_minutes", Number(e.target.value))}
+                step={1}
+                value={idleRaw}
+                aria-invalid={!!idleError || undefined}
+                onChange={(e) => {
+                  setIdleRaw(e.target.value);
+                  onDirty();
+                }}
               />
             )}
           </Field>
@@ -341,13 +382,17 @@ function ProfileForm() {
 }
 
 function ProfileFields({ initial }: { initial: Profile | null }) {
+  // Saving the profile needs settings.manage for ALL locations (server rule); a location
+  // manager sees it read-only instead of a Save button that always fails.
+  const { canTenant } = useStaff();
+  const canEdit = canTenant("settings.manage");
   const [p, setP] = useState<Profile>(initial ?? { display_name: "", description: "", contact_phone: "", contact_email: "" });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (busy || !p.display_name.trim()) return;
+    if (busy || !canEdit || !p.display_name.trim()) return;
     setBusy(true);
     setMsg(null);
     try {
@@ -363,7 +408,7 @@ function ProfileFields({ initial }: { initial: Profile | null }) {
   return (
     <form onSubmit={save} noValidate className="mt-8">
       <Group icon="store" title="Restaurant profile" description="Your restaurant’s name and contact details, shared by all locations.">
-        <div className="grid items-start gap-4 sm:grid-cols-2">
+        <fieldset disabled={!canEdit} className="grid items-start gap-4 sm:grid-cols-2">
           <Field label="Display name">{(id) => <Input id={id} value={p.display_name} onChange={(e) => setP({ ...p, display_name: e.target.value })} />}</Field>
           <Field label="Contact phone">{(id) => <Input id={id} value={p.contact_phone} onChange={(e) => setP({ ...p, contact_phone: e.target.value })} />}</Field>
           <Field label="Contact email">
@@ -375,12 +420,16 @@ function ProfileFields({ initial }: { initial: Profile | null }) {
               <Alert tone={msg.ok ? "success" : "danger"}>{msg.text}</Alert>
             </div>
           )}
-          <div className="flex justify-end sm:col-span-2">
-            <Button type="submit" variant="secondary" loading={busy} disabled={!p.display_name.trim()}>
-              Save profile
-            </Button>
-          </div>
-        </div>
+          {canEdit ? (
+            <div className="flex justify-end sm:col-span-2">
+              <Button type="submit" variant="secondary" loading={busy} disabled={!p.display_name.trim()}>
+                Save profile
+              </Button>
+            </div>
+          ) : (
+            <p className="text-sm text-ink-500 sm:col-span-2">Only an admin for all locations can change the restaurant profile.</p>
+          )}
+        </fieldset>
       </Group>
     </form>
   );

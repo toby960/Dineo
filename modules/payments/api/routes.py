@@ -37,7 +37,7 @@ from shared_kernel.correlation import get_correlation_id
 from shared_kernel.db import DbSession
 from shared_kernel.errors import NotFound, error_body
 from shared_kernel.events import Actor
-from shared_kernel.idempotency import IdempotencyRecord, fingerprint, run_idempotent
+from shared_kernel.idempotency import IdempotencyRecord, fingerprint, key_seen, run_idempotent, validate_key
 
 router = APIRouter(prefix="/api/v1", tags=["payments"])
 
@@ -133,7 +133,16 @@ def create_customer_payment(
         return out(svc.CreatedPayment(p, None))
 
     scope = f"payments.customer:{ctx.tenant_id}:{ctx.table_session_id}"
-    key = idempotency_key or ""
+    key = validate_key(idempotency_key)
+    # A fresh request from a phone coming back from an abandoned provider page: resume that
+    # checkout or release it first. Replays and reused keys skip this (no side effects).
+    if not key_seen(db, scope=scope, key=key):
+        resume = svc.release_abandoned_checkouts(
+            db, payer, bill_id=body.bill_id, amount_minor=body.amount_minor, tip_minor=body.tip_minor
+        )
+        if resume is not None:
+            return _payment_response(out(svc.complete_online_payment(db, ctx.tenant_id, resume)), 200)
+
     # Step 1: validate + PENDING payment + idempotency key, committed before any provider call.
     result = run_idempotent(
         db, scope=scope, key=key, request_fingerprint=_fp(**body.model_dump(mode="json")), compute=compute

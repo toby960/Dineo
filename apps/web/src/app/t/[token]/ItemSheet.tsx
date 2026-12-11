@@ -310,7 +310,7 @@ export function ItemSheet({
                     />
                     <span className={clsx("flex-1 text-sm", checked ? "font-semibold text-ink-900" : off ? "text-ink-500" : "text-ink-800")}>
                       {o.name}
-                      {!o.is_available && <span className="ml-1 text-xs text-ink-500">(unavailable)</span>}
+                      {!o.is_available && <span className="ml-1 text-xs text-ink-500">{" "}(unavailable)</span>}
                     </span>
                     {o.price_delta_minor > 0 && (
                       <span className={clsx("tabular text-sm font-medium", checked ? "text-brand-800" : "text-ink-600")}>

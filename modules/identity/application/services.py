@@ -296,6 +296,17 @@ def _ensure_can_manage(session: Session, principal: StaffPrincipal, target: User
             raise Forbidden("You cannot manage a user with higher privileges", code="FORBIDDEN")
 
 
+def _same_memberships(session: Session, user_id: uuid.UUID, memberships: list[MembershipInput]) -> bool:
+    current = {
+        (row.location_id, frozenset(row.roles))
+        for row in session.execute(
+            select(MembershipModel).where(MembershipModel.user_id == user_id)
+        ).scalars()
+    }
+    wanted = {(m.location_id, frozenset(r.value for r in m.roles)) for m in memberships}
+    return len(wanted) == len(memberships) and current == wanted
+
+
 def update_user(
     session: Session,
     principal: StaffPrincipal,
@@ -320,6 +331,10 @@ def update_user(
             user.status = status
             user.token_version += 1  # revoke sessions on any status change
             changes["status"] = status
+    if memberships is not None and _same_memberships(session, user.id, memberships):
+        # The edit form always sends the memberships; unchanged ones are not a role change, so
+        # editing only the display name neither trips the self-protection nor signs anyone out.
+        memberships = None
     if memberships is not None:
         _validate_memberships(session, principal, memberships)
         if user.id == principal.user_id:

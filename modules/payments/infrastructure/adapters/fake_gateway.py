@@ -202,6 +202,18 @@ class FakePaymentGateway:
             )
         return CheckoutSession(ref, f"{get_settings().public_web_url}/fake-pay/{ref}")
 
+    def cancel_checkout(self, provider_reference: str) -> bool:
+        self._call_guard()
+        with session_factory()() as s, s.begin():
+            row = s.get(FakeCheckoutModel, provider_reference, with_for_update=True)
+            if row is None:
+                return False
+            if row.status == "open":
+                row.status = "expired"  # the hosted page now refuses Approve ("Checkout already completed")
+                row.completed_at = utcnow()
+                return True
+            return row.status in ("expired", "declined")
+
     def refund(self, provider_reference: str, amount_minor: int, idempotency_key: str) -> RefundResult:
         self._call_guard()
         with session_factory()() as s, s.begin():

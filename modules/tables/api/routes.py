@@ -249,7 +249,7 @@ def scan_qr(qr_token: str, request: Request, response: Response, db: DbSession) 
     _scan_token_limiter.hit(f"tok:{qr_token[:_MAX_TOKEN_LEN]}")
     if not (_MIN_TOKEN_LEN <= len(qr_token) <= _MAX_TOKEN_LEN) or not _TOKEN_RE.fullmatch(qr_token):
         raise NotFound("Not found")
-    access = svc.open_or_join(db, qr_token, peek_claims(request))
+    access = svc.open_or_join(db, qr_token, peek_claims(request), request.headers.get("x-device-key"))
     claims = TableClaims(
         tenant_id=access.table.tenant_id,
         location_id=access.table.location_id,

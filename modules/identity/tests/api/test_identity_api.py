@@ -155,3 +155,45 @@ def test_get_staff_member(
     u = tenant.staff("server")
     assert get_staff_member(db, tenant.tenant_id, tenant.location_id, u.user_id) is not None
     assert get_staff_member(db, other_tenant.tenant_id, other_tenant.location_id, u.user_id) is None
+
+
+def test_editing_only_the_display_name_with_unchanged_memberships(
+    client: TestClient, tenant: TenantFixture
+) -> None:
+    """QA KI-03: the edit form always sends memberships; unchanged ones are not a role change."""
+    users = {u["id"]: u for u in client.get("/api/v1/users", headers=tenant.admin.headers).json()}
+    mine = users[str(tenant.admin.user_id)]
+    same = [{"location_id": m["location_id"], "roles": m["roles"]} for m in mine["memberships"]]
+    r = client.patch(
+        f"/api/v1/users/{tenant.admin.user_id}",
+        headers=tenant.admin.headers,
+        json={"display_name": "Renamed Admin", "memberships": same},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["display_name"] == "Renamed Admin"
+    # not a role change, so the admin's own session stays valid
+    assert client.get("/api/v1/auth/me", headers=tenant.admin.headers).status_code == 200
+
+    # a real change to one's own roles is still refused
+    r = client.patch(
+        f"/api/v1/users/{tenant.admin.user_id}",
+        headers=tenant.admin.headers,
+        json={"memberships": [{"location_id": None, "roles": ["manager"]}]},
+    )
+    assert r.status_code == 422 and "own roles" in r.json()["error"]["message"]
+
+
+def test_unchanged_memberships_do_not_sign_the_user_out(client: TestClient, tenant: TenantFixture) -> None:
+    server = tenant.staff("server")
+    users = {u["id"]: u for u in client.get("/api/v1/users", headers=tenant.admin.headers).json()}
+    same = [
+        {"location_id": m["location_id"], "roles": m["roles"]}
+        for m in users[str(server.user_id)]["memberships"]
+    ]
+    r = client.patch(
+        f"/api/v1/users/{server.user_id}",
+        headers=tenant.admin.headers,
+        json={"display_name": "Sam S.", "memberships": same},
+    )
+    assert r.status_code == 200
+    assert client.get("/api/v1/auth/me", headers=server.headers).status_code == 200

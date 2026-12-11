@@ -61,11 +61,16 @@ class SessionDeviceModel(Base):
     """Customer devices that joined a session (opaque random ids, no fingerprinting)."""
 
     __tablename__ = "tables_session_devices"
-    __table_args__ = (UniqueConstraint("session_id", "device_id"),)
+    __table_args__ = (
+        UniqueConstraint("session_id", "device_id"),
+        Index("ix_tables_session_devices_session_id_device_key_hash", "session_id", "device_key_hash"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     session_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tables_sessions.id"), index=True)
     device_id: Mapped[str] = mapped_column(String(64))
+    # SHA-256 (hex) of the browser's random device key; None for devices from older clients.
+    device_key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -10,6 +10,7 @@ import { ALLERGENS, DIETARY } from "@/lib/menu-codes";
 import { formatMoney, parseMoney } from "@/lib/money";
 import { useStaff } from "@/lib/staff/context";
 import { minorToInput } from "../_shared";
+import { NAME_MAX } from "@/lib/staff/validation";
 
 interface Props {
   item: ItemOut | null; // null = create
@@ -116,7 +117,7 @@ export function ItemForm({ item, defaultCategoryId, categories, groups, stations
     >
       <form id="item-form" onSubmit={save} className="flex flex-col gap-7" noValidate>
         <Group icon="utensils" title="Basics">
-          <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} />}</Field>
+          <Field label="Name" hint={`${name.length}/${NAME_MAX.item} characters`}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} required maxLength={NAME_MAX.item} />}</Field>
           <Field label="Category">
             {(id) => (
               <Select id={id} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>

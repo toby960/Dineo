@@ -7,7 +7,18 @@ import { useMemo, useRef, useState } from "react";
 import { Alert, Button, EmptyState, Icon } from "@/components/ui";
 import { api, newIdempotencyKey } from "@/lib/api/client";
 import type { CustomerOrderOut as OrderOut } from "@/lib/api/types";
-import { cartCount, cartEstimate, emptyCart, ensureSubmissionKey, removeItems, removeLine, setQuantity, toOrderBody } from "@/lib/customer/cart";
+import {
+  cartCount,
+  emptyCart,
+  ensureSubmissionKey,
+  lineUnavailable,
+  menuAvailability,
+  orderableEstimate,
+  removeLine,
+  removeLines,
+  setQuantity,
+  toOrderBody,
+} from "@/lib/customer/cart";
 import { type CustomerError, customerError } from "@/lib/customer/errors";
 import { formatMoney } from "@/lib/money";
 import { useCustomer } from "../context";
@@ -21,6 +32,7 @@ export default function CartPage() {
   const inflight = useRef(false);
   const currency = menu?.currency ?? "USD";
   const flagged = new Set(error?.unavailableIds ?? []);
+  const avail = useMemo(() => menuAvailability(menu), [menu]);
   // Presentational only: which category each item belongs to (for its tile).
   const categoryOf = useMemo(() => {
     const m = new Map<string, string>();
@@ -75,9 +87,11 @@ export default function CartPage() {
     );
   }
 
+  // Sold out per the server's last refusal, or per the menu as currently loaded.
   const isFlagged = (l: (typeof cart.lines)[number]) =>
-    flagged.has(l.menu_item_id) || l.modifier_option_ids.some((id) => flagged.has(id));
-  const n = cartCount(cart);
+    flagged.has(l.menu_item_id) || l.modifier_option_ids.some((id) => flagged.has(id)) || lineUnavailable(l, avail);
+  const anyFlagged = cart.lines.some(isFlagged);
+  const n = cartCount({ lines: cart.lines.filter((l) => !isFlagged(l)) });
 
   return (
     <div className="flex flex-col gap-5">
@@ -148,13 +162,14 @@ export default function CartPage() {
             Estimated subtotal ({n} item{n === 1 ? "" : "s"})
           </span>
           <span className="tabular font-display text-2xl font-semibold tracking-[-0.02em] text-ink-900">
-            {formatMoney(cartEstimate(cart), currency)}
+            {formatMoney(orderableEstimate(cart, isFlagged), currency)}
           </span>
         </div>
         <p className="mt-2 flex items-start gap-1.5 border-t border-dashed border-ink-200 pt-2.5 text-xs text-ink-500">
           <Icon name="info" className="mt-px h-3.5 w-3.5" />
           Taxes and the final total are calculated by the restaurant and shown on your bill.
         </p>
+        {anyFlagged && <p className="mt-1.5 text-xs text-red-700">Items that are no longer available are not included.</p>}
       </div>
 
       <div aria-live="assertive">
@@ -164,11 +179,11 @@ export default function CartPage() {
           </Alert>
         )}
       </div>
-      {error?.kind === "unavailable" && flagged.size > 0 && (
+      {anyFlagged && (
         <Button
           variant="secondary"
           onClick={() => {
-            updateCart((c) => removeItems(c, new Set(c.lines.filter(isFlagged).map((l) => l.menu_item_id))));
+            updateCart((c) => removeLines(c, new Set(c.lines.filter(isFlagged).map((l) => l.key))));
             setError(null);
           }}
         >

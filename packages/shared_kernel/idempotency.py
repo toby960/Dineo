@@ -56,6 +56,17 @@ def validate_key(key: str | None) -> str:
     return key
 
 
+def key_seen(session: Session, *, scope: str, key: str) -> bool:
+    """True if this (scope, key) was already used. Lets a caller skip side effects that must
+    only happen for a fresh request; run_idempotent still decides replay/reuse/in-progress."""
+    return (
+        session.execute(
+            select(IdempotencyRecord.id).where(IdempotencyRecord.scope == scope, IdempotencyRecord.key == key)
+        ).first()
+        is not None
+    )
+
+
 def run_idempotent(
     session: Session,
     *,

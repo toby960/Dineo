@@ -373,7 +373,7 @@ function ManualPayment({ currency, onClose, onDone }: { currency: string; onClos
   const [key] = useState(newIdempotencyKey);
   const bills = useLoad<BillOut[] | null>(
     (signal) =>
-      api<BillOut[] | { items: BillOut[] }>(loc("/bills?status=OPEN"), { signal })
+      api<BillOut[] | { items: BillOut[] }>(loc("/bills?status=OPEN,PARTIALLY_PAID&limit=200"), { signal })
         .then((r) => (Array.isArray(r) ? r : r.items))
         .catch(() => null),
     [],
@@ -459,6 +459,7 @@ function ManualPayment({ currency, onClose, onDone }: { currency: string; onClos
                   {openBills.map((b) => (
                     <option key={b.id ?? ""} value={b.id ?? ""}>
                       {(b as BillOut & { table_label?: string }).table_label ?? "Bill"} — balance {formatMoney(balanceDue(b), b.currency)}
+                      {b.status === "PARTIALLY_PAID" ? " (part paid)" : ""}
                     </option>
                   ))}
                 </Select>

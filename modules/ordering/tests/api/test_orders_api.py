@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_fixtures.plugin import TenantFixture
 
-from contracts.events import OrderItemPreparationStartedV1, OrderItemReadyV1
+from contracts.events import OrderItemPreparationStartedV1, OrderItemReadyV1, TaskCompletedV1
 from modules.ordering.public import has_unfinished_orders, list_billable_orders
 from modules.ordering.tests.support import (
     burger_line,
@@ -612,3 +612,62 @@ def test_public_queries(
     client.post(tenant.url(f"/orders/{a['id']}/serve"), headers=tenant.admin.headers)
     db.rollback()
     assert has_unfinished_orders(db, tenant.tenant_id, sid) is False
+
+
+# ------------------------------------------------------------------ serve task (QA KI-01)
+def _serve_task_completed(order: dict[str, Any]) -> TaskCompletedV1:
+    return TaskCompletedV1(
+        task_id=uuid.uuid4(),
+        kind="SERVE_ORDER",
+        table_id=None,
+        table_session_id=None,
+        order_id=order["id"],
+        completed_by="staff:test",
+    )
+
+
+def test_completing_the_serve_task_serves_a_ready_order(
+    client: TestClient,
+    tenant: TenantFixture,
+    menu: dict[str, Any],
+    table: dict[str, Any],
+    db: Session,
+    dispatch: Any,
+) -> None:
+    order = submit(client, table, [salad_line(menu)])
+    (item,) = (i["id"] for i in order["items"])
+    publish(
+        db,
+        tenant,
+        "order.item_ready.v1",
+        order["id"],
+        OrderItemReadyV1(order_id=order["id"], order_item_id=item, ticket_id=uuid.uuid4(), station_id=None),
+    )
+    dispatch()
+    assert _staff_get(client, tenant, order["id"])["status"] == "READY"
+    publish(db, tenant, "task.completed.v1", uuid.uuid4(), _serve_task_completed(order))
+    dispatch()
+    assert _staff_get(client, tenant, order["id"])["status"] == "SERVED"
+    assert len(events(db, "order.served.v1", order["id"])) == 1
+    # a duplicate task event is harmless
+    publish(db, tenant, "task.completed.v1", uuid.uuid4(), _serve_task_completed(order))
+    dispatch()
+    assert len(events(db, "order.served.v1", order["id"])) == 1
+
+
+def test_serve_task_event_leaves_orders_that_are_not_ready_alone(
+    client: TestClient,
+    tenant: TenantFixture,
+    menu: dict[str, Any],
+    table: dict[str, Any],
+    db: Session,
+    dispatch: Any,
+) -> None:
+    order = submit(client, table, [burger_line(menu), salad_line(menu)])
+    publish(db, tenant, "task.completed.v1", uuid.uuid4(), _serve_task_completed(order))
+    dispatch()
+    assert _staff_get(client, tenant, order["id"])["status"] == "ACCEPTED"
+    other_kind = _serve_task_completed(order).model_copy(update={"kind": "CLEAR_TABLE"})
+    publish(db, tenant, "task.completed.v1", uuid.uuid4(), other_kind)
+    dispatch()
+    assert _staff_get(client, tenant, order["id"])["status"] == "ACCEPTED"

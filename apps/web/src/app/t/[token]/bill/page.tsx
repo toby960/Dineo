@@ -8,7 +8,7 @@ import { api, ApiError } from "@/lib/api/client";
 import type { CustomerBillOut as BillOut, PaymentCreatedOut, SplitOut } from "@/lib/api/types";
 import { balanceDue } from "@/lib/billing";
 import { customerError } from "@/lib/customer/errors";
-import { clampTip, tipFor, withReturnPath } from "@/lib/customer/tips";
+import { effectiveTip, normalizeSplitParts, parseSplitParts, tipFor, withReturnPath } from "@/lib/customer/tips";
 import { createIdempotentAction } from "@/lib/idempotency";
 import { useLiveQuery } from "@/lib/live";
 import { formatMoney, parseMoney } from "@/lib/money";
@@ -97,7 +97,7 @@ export default function BillPage() {
     <div className="flex flex-col gap-5">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand-700">{isPreview ? "Running total" : "Ready to settle"}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand-700">{isPreview ? "Running total" : bill.status === "SETTLED" || balanceDue(bill) === 0 ? "Paid" : bill.status === "VOID" ? "Closed" : "Ready to settle"}</p>
           <h1 className="mt-1 font-display text-[1.75rem] font-semibold tracking-[-0.02em] text-ink-900">{isPreview ? "Bill preview" : "Your bill"}</h1>
         </div>
         {!isPreview && bill.status && (
@@ -220,7 +220,8 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
   const allowCustomTip = bill.allow_custom_tip !== false;
 
   const [mode, setMode] = useState<"full" | "split">("full");
-  const [parts, setParts] = useState(2);
+  const [partsRaw, setPartsRaw] = useState("2");
+  const parts = parseSplitParts(partsRaw);
   const [split, setSplit] = useState<SplitOut | null>(null);
   const [part, setPart] = useState(0);
   const [splitBusy, setSplitBusy] = useState(false);
@@ -235,13 +236,7 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
   }, [mode, split, part, balance]);
 
   const customTipMinor = parseMoney(customTip || "0", bill.currency);
-  const tip =
-    tipChoice === "none"
-      ? 0
-      : tipChoice === "custom"
-        ? clampTip(customTipMinor ?? 0, amount)
-        : clampTip(tipFor(amount, Number(tipChoice)), amount);
-  const customInvalid = tipChoice === "custom" && (customTipMinor === null || customTipMinor > amount);
+  const { tip, customInvalid } = effectiveTip(tipChoice, amount, customTipMinor);
 
   // One Idempotency-Key per payment attempt; reused on retry, renewed when amount/tip change.
   const action = useRef(
@@ -252,7 +247,7 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
   useEffect(() => action.current.reset(), [id, amount, tip]);
 
   async function doSplit() {
-    if (splitBusy) return;
+    if (splitBusy || parts === null) return;
     setSplitBusy(true);
     setError(null);
     try {
@@ -314,12 +309,22 @@ function PayPanel({ bill, onChanged }: { bill: BillOut; onChanged: () => void })
                     inputMode="numeric"
                     min={2}
                     max={20}
-                    value={parts}
-                    onChange={(e) => setParts(Math.max(2, Math.min(20, Number(e.target.value) || 2)))}
+                    step={1}
+                    value={partsRaw}
+                    onChange={(e) => {
+                      setPartsRaw(e.target.value);
+                      setSplit(null);
+                    }}
+                    onBlur={() => setPartsRaw(String(normalizeSplitParts(partsRaw)))}
+                    aria-invalid={parts === null || undefined}
+                    aria-describedby="parts-hint"
                     className="w-24"
                   />
+                  <span id="parts-hint" className={parts === null ? "text-xs text-red-700" : "sr-only"}>
+                    Enter a whole number from 2 to 20.
+                  </span>
                 </div>
-                <Button variant="secondary" onClick={() => void doSplit()} loading={splitBusy}>
+                <Button variant="secondary" onClick={() => void doSplit()} loading={splitBusy} disabled={parts === null}>
                   Split bill
                 </Button>
               </div>

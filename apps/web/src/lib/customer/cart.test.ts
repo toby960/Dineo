@@ -56,3 +56,43 @@ describe("cart", () => {
     expect(parseCart(JSON.stringify(c)).lines).toHaveLength(2);
   });
 });
+
+import { lineUnavailable, menuAvailability, orderableEstimate } from "./cart";
+
+describe("availability-aware estimate", () => {
+  const menu = {
+    categories: [
+      {
+        items: [
+          { id: "burger", is_available: true, modifier_groups: [{ options: [{ id: "medium", is_available: false }, { id: "rare", is_available: true }] }] },
+          { id: "soup", is_available: false, modifier_groups: [] },
+        ],
+      },
+    ],
+  };
+  const line = (id: string, price: number, opts: string[] = []) => ({
+    key: `${id}|${opts.join(",")}|`,
+    menu_item_id: id,
+    name: id,
+    quantity: 2,
+    modifier_option_ids: opts,
+    modifier_names: [],
+    unit_price_minor: price,
+    special_instructions: "",
+  });
+
+  it("flags sold-out items, sold-out options and items no longer on the menu", () => {
+    const a = menuAvailability(menu);
+    expect(lineUnavailable(line("burger", 1000, ["rare"]), a)).toBe(false);
+    expect(lineUnavailable(line("burger", 1000, ["medium"]), a)).toBe(true);
+    expect(lineUnavailable(line("soup", 500), a)).toBe(true);
+    expect(lineUnavailable(line("gone", 500), a)).toBe(true);
+    expect(lineUnavailable(line("soup", 500), null)).toBe(false);
+  });
+
+  it("leaves unavailable lines out of the estimate", () => {
+    const a = menuAvailability(menu);
+    const cart = { lines: [line("burger", 1000, ["rare"]), line("soup", 500)] };
+    expect(orderableEstimate(cart, (l) => lineUnavailable(l, a))).toBe(2000);
+  });
+});

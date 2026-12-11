@@ -8,6 +8,7 @@ import { staffError } from "@/lib/errors";
 import { useStaff } from "@/lib/staff/context";
 import { useAction } from "@/lib/useAction";
 import { IconButton, Section } from "../_shared";
+import { NAME_MAX } from "@/lib/staff/validation";
 
 export function StationsPanel({ stations, canManage, onChanged }: { stations: StationOut[]; canManage: boolean; onChanged: () => void }) {
   const { loc } = useStaff();
@@ -134,7 +135,7 @@ function StationForm({ station, nextSort, onClose, onSaved }: { station: Station
       }
     >
       <form id="station-form" onSubmit={save} className="flex flex-col gap-3" noValidate>
-        <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />}</Field>
+        <Field label="Name" hint={`${name.length}/${NAME_MAX.station} characters`}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX.station} />}</Field>
         <Field label="Sort order">{(id) => <Input id={id} type="number" value={sort} onChange={(e) => setSort(e.target.value)} />}</Field>
         {error && <Alert>{error}</Alert>}
       </form>

@@ -7,7 +7,8 @@ import { api, ApiError } from "@/lib/api/client";
 import type { CustomerMenuOut, CustomerSessionOut, SessionOpenedOut } from "@/lib/api/types";
 import type { Cart } from "@/lib/customer/cart";
 import { sessionOpenError } from "@/lib/customer/errors";
-import { loadCart, loadSessionRef, saveCart, saveSessionRef, type SessionRef, wasPaid } from "@/lib/customer/storage";
+import { deviceKey } from "@/lib/customer/device";
+import { forgetSession, loadCart, loadSessionRef, saveCart, saveSessionRef, type SessionRef, wasPaid } from "@/lib/customer/storage";
 
 export const ORDERABLE_TABLE_STATUSES = new Set(["SESSION_OPEN", "ORDERING", "ACTIVE_DINING"]);
 export const CUSTOMER_SSE = "/api/v1/customer/realtime";
@@ -17,6 +18,11 @@ type Phase =
   | { kind: "ready"; ref: SessionRef }
   | { kind: "error"; title: string; message: string }
   | { kind: "ended"; paid: boolean };
+
+function startNewVisit(token: string) {
+  const stored = loadSessionRef(token);
+  if (stored) forgetSession(stored.table_session_id);
+}
 
 interface CustomerState {
   token: string;
@@ -35,7 +41,20 @@ interface CustomerState {
 
 const Ctx = createContext<CustomerState | null>(null);
 
-async function openSession(token: string): Promise<SessionRef> {
+/** Concurrent opens for the same table share one request (React StrictMode runs effects twice
+ * in development; a double tap on "Try again" must not register this phone twice). */
+const inflight = new Map<string, Promise<SessionRef>>();
+
+function openSession(token: string): Promise<SessionRef> {
+  let p = inflight.get(token);
+  if (!p) {
+    p = openSessionOnce(token).finally(() => inflight.delete(token));
+    inflight.set(token, p);
+  }
+  return p;
+}
+
+async function openSessionOnce(token: string): Promise<SessionRef> {
   const stored = loadSessionRef(token);
   if (stored) {
     // Re-use this device's session (e.g. after returning from the payment page) when it is
@@ -45,13 +64,18 @@ async function openSession(token: string): Promise<SessionRef> {
       if (s.table_session_id === stored.table_session_id && s.status === "OPEN") return stored;
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 401) throw e;
-      if (wasPaid(stored.table_session_id)) throw new SessionEnded(true);
     }
+    // A phone whose visit is paid and over must not silently open or join the table's next
+    // visit (e.g. the page is reloaded later): show the thank-you screen. "Start a new visit"
+    // forgets the paid flag and retries, so the guest opts in explicitly.
+    if (wasPaid(stored.table_session_id)) throw new SessionEnded(true);
   }
   const r = await api<SessionOpenedOut>(`/api/v1/tables/qr/${encodeURIComponent(token)}/sessions`, {
     method: "POST",
     auth: "customer",
+    headers: { "X-Device-Key": deviceKey() },
   });
+  if (stored && stored.table_session_id !== r.table_session_id) forgetSession(stored.table_session_id);
   const ref: SessionRef = {
     table_session_id: r.table_session_id,
     table_label: r.table_label,
@@ -199,6 +223,17 @@ export function CustomerProvider({ token, children }: { token: string; children:
     return phase.paid ? (
       <CenterMessage title="Thank you for dining with us!" icon="check" tone="success">
         <p>Your bill is paid and your visit is complete. We hope to see you again soon.</p>
+        <button
+          type="button"
+          onClick={() => {
+            startNewVisit(token);
+            setPhase({ kind: "opening" });
+            setAttempt((a) => a + 1);
+          }}
+          className="mt-6 inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-ink-900 shadow-xs ring-1 ring-inset ring-ink-300 transition hover:bg-ink-50"
+        >
+          Start a new visit
+        </button>
       </CenterMessage>
     ) : (
       <CenterMessage title="Your table session has ended" icon="clock">

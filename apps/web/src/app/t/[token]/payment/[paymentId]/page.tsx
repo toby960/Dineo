@@ -87,7 +87,9 @@ export default function PaymentStatusPage() {
             <StatusMark tone="success">
               <Icon name="check" className="h-10 w-10" strokeWidth={2.5} />
             </StatusMark>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-800">All settled</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-800">
+              {bill && remaining > 0 ? "Payment received" : bill ? "All settled" : "Payment received"}
+            </p>
             <h1 className="-mt-1 font-display text-[2rem] font-semibold tracking-[-0.02em] text-ink-900">Payment confirmed</h1>
             <div className="w-full rounded-2xl border border-ink-200 bg-white px-5 py-4 shadow-card">
               {payment && (

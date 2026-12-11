@@ -6,6 +6,7 @@ import { api } from "@/lib/api/client";
 import type { QrOut, TableOut } from "@/lib/api/types";
 import { staffError } from "@/lib/errors";
 import { useStaff } from "@/lib/staff/context";
+import { intFieldError, TABLE_LABEL_MAX, tableLabelError } from "@/lib/staff/validation";
 import { tableStatus } from "@/lib/status";
 import { useAction } from "@/lib/useAction";
 import { FLUSH_TABLE, formatDateTime, IconButton, IconTile, LoadState, Section, useLoad } from "../_shared";
@@ -108,7 +109,7 @@ export default function TablesAdminPage() {
                 <th scope="col">Table</th>
                 <th scope="col">Seats</th>
                 <th scope="col">Status</th>
-                <th scope="col">QR last rotated</th>
+                <th scope="col" className="hidden xl:table-cell">QR last rotated</th>
                 <th scope="col"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -118,7 +119,13 @@ export default function TablesAdminPage() {
                   <td>
                     <span className="flex items-center gap-3">
                       <IconTile icon="qr" tone={t.status === "OUT_OF_SERVICE" ? "neutral" : "brand"} />
-                      <span className="font-semibold text-ink-900">{t.label}</span>
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-ink-900 [overflow-wrap:anywhere]">{t.label}</span>
+                        {/* Narrower screens: the rotation date moves under the label (column hidden). */}
+                        <span className="block text-xs text-ink-500 xl:hidden">
+                          QR rotated: {t.qr_rotated_at ? formatDateTime(t.qr_rotated_at) : "Never"}
+                        </span>
+                      </span>
                     </span>
                   </td>
                   <td>
@@ -133,10 +140,10 @@ export default function TablesAdminPage() {
                       {t.out_of_service_reason && <span className="text-xs text-ink-500">{t.out_of_service_reason}</span>}
                     </span>
                   </td>
-                  <td className="whitespace-nowrap text-ink-500">{t.qr_rotated_at ? formatDateTime(t.qr_rotated_at) : "Never"}</td>
+                  <td className="hidden whitespace-nowrap text-ink-500 xl:table-cell">{t.qr_rotated_at ? formatDateTime(t.qr_rotated_at) : "Never"}</td>
                   <td>
                     {canManage && (
-                      <div className="flex items-center justify-end gap-1">
+                      <div className="flex flex-wrap items-center justify-end gap-1">
                         <Button size="sm" variant="secondary" className="whitespace-nowrap" loading={action.busy === `qr-${t.id}`} onClick={() => void showQr(t)}>
                           {action.busy !== `qr-${t.id}` && <Icon name="qr" className="h-3.5 w-3.5" strokeWidth={2} />}
                           QR code
@@ -289,11 +296,12 @@ function TableForm({ table, onClose, onSaved }: { table: TableOut | null; onClos
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cap = Number(capacity);
-  const capError = !Number.isInteger(cap) || cap < 1 ? "Enter a whole number of seats" : null;
+  const capError = intFieldError(capacity, 1, 100) ? "Enter a whole number of seats from 1 to 100" : null;
+  const labelError = label ? tableLabelError(label) : null;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (busy || !label.trim() || capError) return;
+    if (busy || !label.trim() || labelError || capError) return;
     setBusy(true);
     setError(null);
     const body = { label: label.trim(), capacity: cap };
@@ -319,18 +327,18 @@ function TableForm({ table, onClose, onSaved }: { table: TableOut | null; onClos
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="table-form" loading={busy} disabled={!label.trim() || !!capError}>
+          <Button type="submit" form="table-form" loading={busy} disabled={!label.trim() || !!labelError || !!capError}>
             Save
           </Button>
         </>
       }
     >
       <form id="table-form" onSubmit={save} className="flex flex-col gap-3" noValidate>
-        <Field label="Label" hint="Shown to guests and staff, e.g. T12 or Patio 3">
-          {(id) => <Input id={id} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} />}
+        <Field label="Label" hint="Shown to guests and staff, e.g. T12 or Patio 3" error={labelError}>
+          {(id) => <Input id={id} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={TABLE_LABEL_MAX} aria-invalid={!!labelError || undefined} />}
         </Field>
         <Field label="Seats" error={capError}>
-          {(id) => <Input id={id} type="number" min={1} value={capacity} onChange={(e) => setCapacity(e.target.value)} />}
+          {(id) => <Input id={id} type="number" inputMode="numeric" min={1} max={100} step={1} value={capacity} onChange={(e) => setCapacity(e.target.value)} />}
         </Field>
         {error && <Alert>{error}</Alert>}
       </form>

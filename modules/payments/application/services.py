@@ -284,6 +284,71 @@ def _mark_failed(db: Session, p: PaymentModel, reason: FailureReason, actor: Act
 
 
 # ------------------------------------------------------------------ create (online)
+def release_abandoned_checkouts(
+    db: Session, payer: PayerContext, *, bill_id: uuid.UUID, amount_minor: int, tip_minor: int
+) -> uuid.UUID | None:
+    """Before a guest device starts a new online payment, deal with that SAME device's earlier
+    checkout that is still PENDING (typically: it opened the provider page, then pressed Back).
+
+    * Same amount and tip: return its id; the caller resumes it (same provider page), so no
+      second reservation is needed.
+    * Otherwise ask the provider to cancel it. Only when the provider confirms the checkout can
+      never be paid is the payment marked FAILED (SUPERSEDED), which releases its reservation.
+      If the provider can't confirm (approved meanwhile, outage), nothing changes and the normal
+      balance check applies, so a guest can never pay the same balance twice.
+
+    Other phones at a shared table are never affected: only payments this device initiated.
+    May commit (the provider is called outside any transaction)."""
+    if payer.table_session_id is None:
+        return None
+    since = utcnow() - pending_hold()
+    rows = db.execute(
+        select(
+            PaymentModel.id,
+            PaymentModel.provider,
+            PaymentModel.provider_reference,
+            PaymentModel.amount_minor,
+            PaymentModel.tip_minor,
+        )
+        .where(
+            PaymentModel.tenant_id == payer.tenant_id,
+            PaymentModel.bill_id == bill_id,
+            PaymentModel.table_session_id == payer.table_session_id,
+            PaymentModel.initiated_by_type == payer.actor.type,
+            PaymentModel.initiated_by_id == payer.actor.id,
+            PaymentModel.status == PaymentStatus.PENDING,
+            PaymentModel.provider_reference.is_not(None),
+            PaymentModel.created_at > since,
+        )
+        .order_by(PaymentModel.created_at.desc())
+    ).all()
+    if not rows:
+        return None
+    for r in rows:
+        if r.amount_minor == amount_minor and r.tip_minor == tip_minor:
+            return r.id
+    db.commit()  # no transaction or lock while talking to the provider
+    for r in rows:
+        gateway = get_gateway(r.provider)
+        if gateway is None:
+            continue
+        try:
+            cancelled = gateway.cancel_checkout(r.provider_reference)
+        except ProviderError as exc:
+            log.warning(
+                "could not cancel abandoned checkout",
+                extra={"ctx": {"payment_id": str(r.id), "error": str(exc)}},
+            )
+            continue
+        if not cancelled:
+            continue
+        p = get_payment(db, payer.tenant_id, r.id, for_update=True)
+        if PaymentStatus(p.status) == PaymentStatus.PENDING:
+            _mark_failed(db, p, FailureReason.SUPERSEDED, payer.actor)
+        db.commit()
+    return None
+
+
 def begin_online_payment(
     db: Session, payer: PayerContext, *, bill_id: uuid.UUID, amount_minor: int, tip_minor: int
 ) -> PaymentModel:

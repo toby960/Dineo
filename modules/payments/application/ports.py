@@ -86,6 +86,12 @@ class PaymentGateway(Protocol):
         timeout_seconds. Raises ProviderError on outage/timeout."""
         ...
 
+    def cancel_checkout(self, provider_reference: str) -> bool:
+        """Make an unpaid checkout permanently unpayable (the guest abandoned it). Returns True
+        only if the checkout can now never be paid (cancelled, expired or declined); False if
+        it was approved or its state is unknown. Raises ProviderError on outage/timeout."""
+        ...
+
     def refund(self, provider_reference: str, amount_minor: int, idempotency_key: str) -> RefundResult:
         """Idempotent per idempotency_key. Raises ProviderError on outage/timeout."""
         ...

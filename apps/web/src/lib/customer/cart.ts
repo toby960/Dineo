@@ -98,3 +98,42 @@ export function parseCart(raw: string | null): Cart {
     return emptyCart();
   }
 }
+
+/** What the loaded menu says is sellable right now (items and modifier options). */
+export interface MenuAvailability {
+  /** item id → available? Items absent from the menu are not sellable. */
+  items: Map<string, boolean>;
+  /** modifier option id → available? */
+  options: Map<string, boolean>;
+}
+
+type MenuLike = {
+  categories: { items: { id: string; is_available: boolean; modifier_groups?: { options: { id: string; is_available: boolean }[] }[] }[] }[];
+};
+
+export function menuAvailability(menu: MenuLike | null | undefined): MenuAvailability | null {
+  if (!menu) return null;
+  const items = new Map<string, boolean>();
+  const options = new Map<string, boolean>();
+  for (const c of menu.categories)
+    for (const i of c.items) {
+      items.set(i.id, i.is_available);
+      for (const g of i.modifier_groups ?? []) for (const o of g.options) options.set(o.id, o.is_available);
+    }
+  return { items, options };
+}
+
+/** A cart line that can no longer be ordered as-is (item or a chosen option sold out / gone). */
+export function lineUnavailable(line: CartLine, avail: MenuAvailability | null): boolean {
+  if (!avail) return false; // menu not loaded yet: don't guess
+  if (avail.items.get(line.menu_item_id) !== true) return true;
+  return line.modifier_option_ids.some((id) => avail.options.get(id) === false);
+}
+
+/** Estimate of the lines that can actually be ordered. */
+export const orderableEstimate = (cart: Cart, isUnavailable: (l: CartLine) => boolean) =>
+  cart.lines.reduce((n, l) => (isUnavailable(l) ? n : n + l.unit_price_minor * l.quantity), 0);
+
+export function removeLines(cart: Cart, keys: Set<string>): Cart {
+  return { ...cart, lines: cart.lines.filter((l) => !keys.has(l.key)) };
+}

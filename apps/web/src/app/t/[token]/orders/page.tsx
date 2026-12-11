@@ -3,10 +3,11 @@
 import clsx from "clsx";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Alert, Button, ConfirmDialog, EmptyState, Icon, LiveDot, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { api, ApiError } from "@/lib/api/client";
 import type { CustomerNotificationsOut, CustomerOrderList, CustomerOrderOut as OrderOut } from "@/lib/api/types";
+import { canGuestCancel, nextCancelDeadline } from "@/lib/customer/cancel";
 import { customerError } from "@/lib/customer/errors";
 import { useLiveQuery } from "@/lib/live";
 import { formatMoney } from "@/lib/money";
@@ -74,6 +75,15 @@ function OrdersInner() {
       setCancelBusy(false);
     }
   }
+
+  // Re-render when a cancel window closes so the button disappears on time.
+  const [now, setNow] = useState(() => Date.now());
+  const deadline = nextCancelDeadline(orders.data ?? [], now);
+  useEffect(() => {
+    if (deadline === null) return;
+    const t = setTimeout(() => setNow(Date.now()), deadline + 50);
+    return () => clearTimeout(t);
+  }, [deadline]);
 
   const notEnabled = orders.error instanceof ApiError && orders.error.status === 404;
   const list = [...(orders.data ?? [])].sort((a, b) => b.submitted_at.localeCompare(a.submitted_at));
@@ -211,7 +221,7 @@ function OrdersInner() {
                 <span className="text-sm text-ink-500">Subtotal</span>
                 <span className="tabular font-semibold text-ink-900">{formatMoney(o.subtotal_minor, o.currency)}</span>
               </div>
-              {(o.status === "SUBMITTED" || o.status === "ACCEPTED") && (
+              {canGuestCancel(o, now) && (
                 <div className="border-t border-ink-100 px-2 py-1.5">
                   <Button variant="ghost" size="sm" className="w-full text-red-700 hover:bg-red-50 hover:text-red-800" onClick={() => setCancelling(o)}>
                     <Icon name="x" className="h-4 w-4" strokeWidth={2} />

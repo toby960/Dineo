@@ -3,7 +3,9 @@
 import clsx from "clsx";
 import { useState } from "react";
 import { Alert, Button, Card, Field, Icon, type IconName, Input, PageHeader, Table } from "@/components/ui";
-import { api } from "@/lib/api/client";
+import { api, ApiError } from "@/lib/api/client";
+import { staffError } from "@/lib/errors";
+import { reportRangeError } from "@/lib/staff/reportRange";
 import type { Durations, ItemsReport, PaymentsReport, SalesReport, ServiceTimesReport, SettingsOut } from "@/lib/api/types";
 import { formatMoney } from "@/lib/money";
 import { useStaff } from "@/lib/staff/context";
@@ -39,7 +41,7 @@ function ReportsView({ tz }: { tz?: string }) {
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [range, setRange] = useState({ from: today, to: today });
-  const rangeError = from && to && to < from ? "“To” must be on or after “From”" : null;
+  const rangeError = reportRangeError(from, to);
 
   const { data, error, loading, reload } = useLoad<Reports>(
     async (signal) => {
@@ -63,7 +65,7 @@ function ReportsView({ tz }: { tz?: string }) {
           className="flex flex-wrap items-start gap-x-4 gap-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (rangeError || !from || !to) return;
+            if (rangeError) return;
             if (from === range.from && to === range.to) reload();
             else setRange({ from, to });
           }}
@@ -72,7 +74,7 @@ function ReportsView({ tz }: { tz?: string }) {
             <IconTile icon="calendar" tone="brand" className="h-10 w-10" />
           </div>
           <Field label="From">{(id) => <Input id={id} type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-44" />}</Field>
-          <Field label="To" error={rangeError}>
+          <Field label="To" error={from && to ? rangeError : null}>
             {(id) => <Input id={id} type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-44" />}
           </Field>
           <Button type="submit" disabled={!!rangeError} className="mt-[1.625rem] h-11">
@@ -84,7 +86,11 @@ function ReportsView({ tz }: { tz?: string }) {
 
       {data && error ? (
         <div className="mb-4">
-          <Alert>Could not refresh: the figures below are for the previous range and may be out of date.</Alert>
+          <Alert>
+            {error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 401 && error.status !== 403
+              ? `${staffError(error)} The figures below are still for the previous range.`
+              : "Could not refresh: the figures below are for the previous range and may be out of date."}
+          </Alert>
         </div>
       ) : null}
       {!data ? (

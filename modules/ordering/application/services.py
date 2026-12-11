@@ -665,6 +665,17 @@ def _locked_order_for_event(db: Session, tenant_id: uuid.UUID, order_id: uuid.UU
     return order
 
 
+def apply_serve_task_completed(db: Session, tenant_id: uuid.UUID, order_id: uuid.UUID, actor: Actor) -> None:
+    """A staff member completed the "Serve order" task: the food reached the table, so the
+    order is served. Only READY orders are served this way (the task exists only once the
+    order is ready); served, cancelled or otherwise changed orders are left alone, which
+    also makes duplicate or late task events harmless."""
+    order = _locked_order_for_event(db, tenant_id, order_id)
+    if order is None or S(order.status) is not S.READY:
+        return
+    serve_order(db, order, actor)
+
+
 def apply_item_preparation_started(
     db: Session, tenant_id: uuid.UUID, order_id: uuid.UUID, order_item_id: uuid.UUID, actor: Actor
 ) -> None:

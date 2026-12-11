@@ -13,6 +13,7 @@ import { detailText, FLUSH_TABLE, formatDateTime, IconButton, IconTile, LoadStat
 import { GroupsPanel } from "./GroupsPanel";
 import { ItemForm } from "./ItemForm";
 import { StationsPanel } from "./StationsPanel";
+import { NAME_MAX } from "@/lib/staff/validation";
 
 interface MenuData {
   draft: DraftOut;
@@ -451,7 +452,7 @@ function CategoryForm({
       }
     >
       <form id="category-form" onSubmit={save} className="flex flex-col gap-3" noValidate>
-        <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}</Field>
+        <Field label="Name" hint={`${name.length}/${NAME_MAX.category} characters`}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX.category} />}</Field>
         <Field label="Sort order">{(id) => <Input id={id} type="number" value={sort} onChange={(e) => setSort(e.target.value)} />}</Field>
         <Checkbox
           label="Active"
